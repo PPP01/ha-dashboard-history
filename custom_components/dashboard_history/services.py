@@ -14,11 +14,17 @@ dashboard in the frontend - restore one, read its whole configuration
 from the preview, or forget a history for good. Registered as admin
 services, a call from a user who is not one is refused with
 `Unauthorized`; a call without a user, from an automation, still runs.
+
+An action that fails raises. `operations` answers a failure as data,
+because that is what the panel shows; for a script the same answer is a
+success it carries on from. So it is translated here, at the one door
+scripts come through, and `operations` stays as the panel needs it.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 
 import voluptuous as vol
 from homeassistant.core import (
@@ -27,7 +33,7 @@ from homeassistant.core import (
     SupportsResponse,
     callback,
 )
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
@@ -54,6 +60,36 @@ def _loaded_store(hass: HomeAssistant) -> HistoryStore:
             "Dashboard History is not set up or not loaded"
         )
     return store
+
+
+def _raise_on_failure(answer: dict, confirm: bool) -> dict:
+    """The answer, unless it says that what was asked did not happen.
+
+    Only the top level counts. A `kept_as_version` with an error inside
+    belongs to a restore that did write the dashboard, and raising there
+    would report a success as a failure.
+    """
+    if error := answer.get("error"):
+        if answer.get("unrecorded_state"):
+            # The recording failed, not the caller's input.
+            raise HomeAssistantError(error)
+        raise ServiceValidationError(error)
+    if confirm and answer.get("available") is False:
+        # Without `confirm` this is a question, and "no, because" is
+        # its answer.
+        raise ServiceValidationError(answer["reason"])
+    return answer
+
+
+def _served(
+    handler: Callable[[ServiceCall], Awaitable[dict]],
+) -> Callable[[ServiceCall], Awaitable[dict]]:
+    """Wrap one handler so that its failures are raised."""
+
+    async def served(call: ServiceCall) -> dict:
+        return _raise_on_failure(await handler(call), bool(call.data.get("confirm")))
+
+    return served
 
 
 @callback
@@ -271,6 +307,6 @@ def async_register(hass: HomeAssistant) -> None:
     ]
     for name, handler, schema in registrations:
         async_register_admin_service(
-            hass, DOMAIN, name, handler, schema=schema,
+            hass, DOMAIN, name, _served(handler), schema=schema,
             supports_response=SupportsResponse.ONLY,
         )

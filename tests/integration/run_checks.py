@@ -4072,6 +4072,61 @@ async def run_unloaded(access: str) -> None:
     check("the integration comes back", wait_for_integration(access))
 
 
+async def run_refusals(access: str) -> None:
+    """An action that cannot do what was asked raises.
+
+    An answer with an `error` in it is a success as far as a script is
+    concerned, and it carries on. The panel needs exactly that answer, so
+    the translation sits at the service door and nowhere else.
+    """
+    key = "dh-refusals"
+
+    def cfg(text: str) -> dict:
+        return {"views": [{"title": "Home", "cards": [{"type": "markdown", "content": text}]}]}
+
+    async with Socket(access) as socket:
+
+        async def asked(service: str, **data) -> tuple[dict | None, str]:
+            try:
+                answer = await socket.call(
+                    "call_service", domain="dashboard_history", service=service,
+                    service_data=data, return_response=True,
+                )
+            except RuntimeError as err:
+                return None, str(err)
+            return answer["response"], ""
+
+        listed = (await socket.call("lovelace/dashboards/list")) or []
+        if not any(entry.get("url_path") == key for entry in listed):
+            await socket.call("lovelace/dashboards/create", url_path=key, title=key)
+        for text in ("# one", "# two"):
+            await socket.call("lovelace/config/save", url_path=key, config=cfg(text))
+            await _wait_until_recorded(socket, key)
+        history = await socket.call("dashboard_history/history", dashboard=key, limit=500)
+        first = history["changes"][-1]["revision"]
+
+        _, refused = await asked("restore_state", dashboard=key, revision="deadbeef")
+        check(
+            "an unknown revision raises",
+            "service_validation_error" in refused and "unknown revision" in refused,
+            refused,
+        )
+        _, refused = await asked("create_version", dashboard=key, title="")
+        check("a version without a title raises", "a version needs a title" in refused, refused)
+        answer, refused = await asked("undo_change", dashboard=key, revision=first)
+        check(
+            "asking about an undo still answers",
+            bool(answer) and answer["available"] is False and bool(answer["reason"]),
+            refused,
+        )
+        _, refused = await asked("undo_change", dashboard=key, revision=first, confirm=True)
+        check(
+            "a confirmed undo that cannot be done raises",
+            "first recorded state" in refused,
+            refused,
+        )
+
+
 async def run_milestones(access: str) -> None:
     """The versions nobody asked for.
 
@@ -4540,9 +4595,27 @@ async def check_an_unrecorded_state_is_refused_and_can_be_overridden(access):
         # same way `run_permissions` (line 3309) builds it, from the
         # same `access` token this function already received.
         headers = {"Authorization": f"Bearer {access}"}
+        # The restore above is recorded in the background. Locked before
+        # that commit lands, HEAD would still hold `never_recorded`, and
+        # saving it again below would leave no gap at all.
+        await _wait_until_recorded(socket, key)
         _lock_repository(locked=True)
         try:
             await socket.call("lovelace/config/save", url_path=key, config=never_recorded)
+            raised = ""
+            try:
+                await socket.call(
+                    "call_service", domain="dashboard_history", service="restore_state",
+                    service_data={"dashboard": key, "revision": revision, "confirm": True},
+                    return_response=True,
+                )
+            except RuntimeError as err:
+                raised = str(err)
+            check(
+                "the service door raises when the live state cannot be recorded",
+                "home_assistant_error" in raised and "could not be recorded" in raised,
+                raised,
+            )
             answer = requests.post(
                 f"{BASE}/api/services/dashboard_history/restore_state?return_response",
                 headers=headers,
@@ -4621,22 +4694,24 @@ async def check_record_now_closes_an_unrecorded_gap(access):
             refused = await socket.call(
                 "dashboard_history/create_version", dashboard=key, title="should never exist"
             )
-            answer = requests.post(
-                f"{BASE}/api/services/dashboard_history/create_version?return_response",
-                headers={"Authorization": f"Bearer {access}"},
-                json={"dashboard": key, "title": "should never exist"},
-                timeout=30,
-            )
-            served = answer.json().get("service_response", {})
+            raised = ""
+            try:
+                await socket.call(
+                    "call_service", domain="dashboard_history", service="create_version",
+                    service_data={"dashboard": key, "title": "should never exist"},
+                    return_response=True,
+                )
+            except RuntimeError as err:
+                raised = str(err)
             versions_after = await socket.call("dashboard_history/versions", dashboard=key)
             check(
                 "a version without a revision is refused while the newest entry is not live",
                 refused.get("created") is None
                 and "not recorded yet" in (refused.get("error") or "")
-                and served.get("created") is None
-                and "not recorded yet" in (served.get("error") or "")
+                and "service_validation_error" in raised
+                and "not recorded yet" in raised
                 and len(versions_after["versions"]) == len(versions_before["versions"]),
-                f"{refused} {served}",
+                f"{refused} {raised}",
             )
         finally:
             _lock_repository(locked=False)
@@ -5036,6 +5111,8 @@ if __name__ == "__main__":
     asyncio.run(run_permissions(access))
     print("\n  -- Dienste ohne geladene Integration --")
     asyncio.run(run_unloaded(access))
+    print("\n  -- Ein Dienst, der scheitert, sagt es als Fehler --")
+    asyncio.run(run_refusals(access))
     print("\n  -- Lebenszyklus eines Dashboards: anlegen, umbenennen, löschen, zurückholen --")
     asyncio.run(run_lifecycle(access))
     print("\n  -- Endgueltiges Loeschen --")

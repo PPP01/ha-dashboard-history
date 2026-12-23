@@ -82,6 +82,12 @@ Any action that writes to a dashboard or rewrites history (`restore_state`, `und
 
 ---
 
+## When an Action Fails
+
+An action that cannot do what was asked raises an error, so a script or automation stops there instead of carrying on. The message says why. Asking `undo_change` without `confirm: true` is a question, not an attempt: it answers with `available: false` and a `reason`. To let a script continue anyway, set `continue_on_error: true` on that step.
+
+---
+
 ## Practical YAML Examples
 
 ### 1. Tag a milestone before an automated change
