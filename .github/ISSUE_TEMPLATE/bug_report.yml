@@ -50,6 +50,7 @@ body:
     attributes:
       label: How did you install Dashboard History?
       options:
+        - Marketplace
         - HACS
         - Manual
     validations:

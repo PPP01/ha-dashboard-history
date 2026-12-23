@@ -32,7 +32,7 @@ A few details that make a report easier to triage (none strictly required):
 
 - What you expected to happen, and what happened instead.
 - Whether it occurred once or happens reliably every time.
-- Your Home Assistant version and how you installed the integration (HACS or manual).
+- Your Home Assistant version and how you installed the integration (Marketplace, HACS or manual).
 
 If it’s a straightforward code bug, the diagnostics report won’t tell me much - a clear description of steps to reproduce is far more valuable. However, if the issue seems tied to dashboard scale (sheer size, card volume, deep commit history), attaching the report helps tremendously.
 

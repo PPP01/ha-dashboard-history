@@ -3,7 +3,7 @@
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/v/release/PPP01/ha-dashboard-history?style=for-the-badge&color=green)](https://github.com/PPP01/ha-dashboard-history/releases)
 [![License: MIT](https://img.shields.io/github/license/PPP01/ha-dashboard-history?style=for-the-badge)](https://github.com/PPP01/ha-dashboard-history/blob/main/LICENSE)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.11%2B-blue.svg?style=for-the-badge)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.7%2B-blue.svg?style=for-the-badge)](https://www.home-assistant.io/)
 
 Automated change history, milestone versioning, and instant restore for Home Assistant dashboards.
 
@@ -35,15 +35,17 @@ Home Assistant only offers undo *while* you are editing. Close the editor or nav
 ## 2. Installation & Setup
 
 ### Requirements
-- **Home Assistant 2024.11** or newer
+- **Home Assistant 2025.7** or newer
 - Dashboards in **storage mode** (the default UI-managed mode)
 - Administrator privileges in Home Assistant
 
-### Option A: HACS (Recommended)
+### Option A: Marketplace or HACS (Recommended)
+
+Home Assistant 2026.11 and newer has the **Marketplace** built in, which replaces HACS. On older versions, use [HACS](https://www.hacs.xyz/). The button opens whichever of the two you have:
 
 [![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=PPP01&repository=ha-dashboard-history&category=integration)
 
-Or add it by hand:
+Or, in HACS, add it by hand:
 
 1. Open **HACS** in your Home Assistant sidebar.
 2. Click the three dots in the top right corner and choose **Custom repositories**.
@@ -59,6 +61,13 @@ Or add it by hand:
 1. Go to **Settings → Devices & Services → Add Integration**.
 2. Search for **Dashboard History** and submit.
 3. The **Dashboard History** panel appears directly in your Home Assistant sidebar.
+
+### Removing the Integration
+1. Go to **Settings → Devices & Services → Dashboard History**, open the **⋮** menu of the entry and choose **Delete**. The panel and the sensors disappear; your dashboards stay as they are.
+2. Remove the download in the Marketplace or in HACS. If you installed it manually, delete `<config>/custom_components/dashboard_history`.
+3. Restart Home Assistant.
+
+**Your recorded history is kept**, in `<config>/dashboard_history`. If you add the integration again, it continues with that history. To get rid of it for good, delete that folder yourself. It holds every recorded state of your dashboards in readable form, so keep that in mind before you share or copy your configuration folder.
 
 ---
 
