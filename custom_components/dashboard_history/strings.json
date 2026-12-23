@@ -24,6 +24,12 @@
       }
     }
   },
+  "issues": {
+    "recording_failed": {
+      "title": "Dashboard changes are not being recorded",
+      "description": "The current state of these dashboards could not be written to the history: {dashboards}.\n\nCheck that the disk is not full and that Home Assistant may write to {path}. The Home Assistant log names the exact reason (\"Could not record dashboard\").\n\nOnce that is fixed, save the dashboard again or choose **Record it now** in the Dashboard History panel. This message then disappears by itself."
+    }
+  },
   "entity": {
     "sensor": {
       "last_capture": {

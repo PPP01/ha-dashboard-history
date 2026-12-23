@@ -15,10 +15,18 @@ import asyncio
 import logging
 
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 
 from .analyze import change_message
-from .const import EVENT_HISTORY_UPDATED, EVENT_LOVELACE_UPDATED, RECONCILE_DELAY
+from .const import (
+    DOMAIN,
+    EVENT_HISTORY_UPDATED,
+    EVENT_LOVELACE_UPDATED,
+    ISSUE_RECORDING_FAILED,
+    RECONCILE_DELAY,
+    REPO_DIRNAME,
+)
 from .keys import deletions_to_record, is_safe_key
 
 try:  # The authoritative source; the literal below is only a fallback.
@@ -45,6 +53,9 @@ class HistoryCapture:
         self._store = store
         self._unsubscribe: list = []
         self._pending = None
+        # Dashboards whose current state is not in the history because
+        # writing it failed. See `_report_unrecorded`.
+        self._unrecorded: set[str] = set()
         # Two locks, one job each, and the split is not a refinement -
         # a single lock over both halves loses states.
         #
@@ -222,6 +233,7 @@ class HistoryCapture:
         """Write what was read. All the git work, one caller at a time."""
         revisions: list[str] = []
         touched: list[str] = []
+        failed: set[str] = set()
         if key is None:
             try:
                 for name, revision in await self._async_record_deletions(known):
@@ -236,10 +248,12 @@ class HistoryCapture:
                 )
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Could not record dashboard %s", name)
+                failed.add(name)
                 continue
             if revision is not None:
                 touched.append(name)
                 revisions.append(revision)
+        self._report_unrecorded(failed, None if key is None else set(configs))
         # One line per pass, at debug: which dashboards were looked at and
         # which were written. When a change does not show up in the
         # history, this is the line that says whether the recorder saw
@@ -253,6 +267,44 @@ class HistoryCapture:
         if revisions and announce:
             self._announce(touched, reason)
         return revisions
+
+    def _report_unrecorded(
+        self, failed: set[str], looked_at: set[str] | None
+    ) -> None:
+        """Keep the repair issue in step with what is missing.
+
+        `looked_at` is None after a pass over everything, which replaces
+        the list and so also drops dashboards deleted since. A single
+        save speaks for its own dashboard only: another one still missing
+        stays named. Not having failed means recorded, even when nothing
+        was written, because `write_snapshot` compares against HEAD.
+
+        Swallowed like `_announce`: a message about a recording must not
+        cost one.
+        """
+        if looked_at is None:
+            self._unrecorded = set(failed)
+        else:
+            self._unrecorded = (self._unrecorded - looked_at) | failed
+        try:
+            if not self._unrecorded:
+                ir.async_delete_issue(self._hass, DOMAIN, ISSUE_RECORDING_FAILED)
+                return
+            ir.async_create_issue(
+                self._hass,
+                DOMAIN,
+                ISSUE_RECORDING_FAILED,
+                is_fixable=False,
+                is_persistent=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_RECORDING_FAILED,
+                translation_placeholders={
+                    "dashboards": ", ".join(sorted(self._unrecorded)),
+                    "path": self._hass.config.path(REPO_DIRNAME),
+                },
+            )
+        except Exception:  # noqa: BLE001 - telling is a courtesy, not the point
+            _LOGGER.exception("Could not update the repair issue")
 
     def _announce(self, touched: list[str], reason: str) -> None:
         """Say that the history has grown, and which dashboards grew.

@@ -9,11 +9,18 @@ from pathlib import Path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
 from . import panel, services, websocket_api
 from .capture import HistoryCapture
-from .const import DOMAIN, EVENT_HISTORY_UPDATED, PLATFORMS, REPO_DIRNAME
+from .const import (
+    DOMAIN,
+    EVENT_HISTORY_UPDATED,
+    ISSUE_RECORDING_FAILED,
+    PLATFORMS,
+    REPO_DIRNAME,
+)
 from .coordinator import MeasurementCoordinator
 from .milestones import Milestones
 from .store import ForgetRaceError, HistoryStore
@@ -44,8 +51,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """
     # Taken first, so the startup sensor counts everything this entry
     # does before its history is usable - and nothing Home Assistant did
-    # before it got here. None below if the recording could not start -
-    # no repository, or no subscription: such a start is not timed.
+    # before it got here. None below if the repository could not be
+    # created: such a start is not timed.
     started: float | None = time.monotonic()
     store = HistoryStore(Path(hass.config.path(REPO_DIRNAME)))
     capture = HistoryCapture(hass, store)
@@ -80,15 +87,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # here.
     milestones.async_arm()
 
+    # Subscribing only, which closes the window the opening pass opens.
+    # Outside the guard below on purpose: a folder that is unusable now
+    # may be repaired later, and `write_snapshot` creates the repository
+    # itself, so the next save is then recorded without a reload.
+    capture.async_start()
+
     # Guarded, because the hard rule says so: a repository that cannot be
     # created - a read-only configuration folder, a full disk - costs the
     # history, and nothing else. It must not cost the start.
     try:
         await hass.async_add_executor_job(store.ensure)
-        # Subscribing only, and that is the whole of what is awaited
-        # here: it closes the window the opening pass opens, and it
-        # costs nothing.
-        capture.async_start()
     except Exception:  # noqa: BLE001
         _LOGGER.exception("Dashboard History could not start recording")
         # A survey of a store without a repository answers an empty
@@ -269,3 +278,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if data and (capture := data.get("capture")) is not None:
         await capture.async_stop()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Take the repair issue along when the integration is removed.
+
+    Here and not on unload: a reload would otherwise bring back an issue
+    the user has chosen to ignore.
+    """
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_RECORDING_FAILED)

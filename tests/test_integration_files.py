@@ -35,6 +35,13 @@ def test_the_english_translation_is_the_strings_file():
     assert english == _strings()
 
 
+def test_the_repair_issue_has_words():
+    issue = _strings()["issues"]["recording_failed"]
+    assert issue["title"]
+    assert "{dashboards}" in issue["description"]
+    assert "{path}" in issue["description"]
+
+
 def test_the_options_step_has_words():
     # Without them the switch appears in the interface as the bare word
     # "daily_versions", and hassfest - which HACS runs on a published

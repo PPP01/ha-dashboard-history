@@ -4646,17 +4646,40 @@ async def check_record_now_closes_an_unrecorded_gap(access):
     the cause does - the panel's cue to point at the log - and that it
     closes the gap once the cause is gone, without waiting for a save,
     a restart or a reconcile.
+
+    The repair issue is checked along the way, because it hangs on the
+    same failure: it names the dashboard, survives another one being
+    recorded, and goes once nothing is missing any more.
     """
     _clear_stale_lock()
     key = "dh-record-now"
+    other = "dh-unrecorded-gap"
 
     def cfg(text: str) -> dict:
         return {"views": [{"title": "Home", "cards": [{"type": "markdown", "content": text}]}]}
 
     async with Socket(access) as socket:
+
+        async def issue() -> dict | None:
+            answer = await socket.call("repairs/list_issues")
+            return next(
+                (
+                    found for found in answer["issues"]
+                    if found["domain"] == "dashboard_history"
+                    and found["issue_id"] == "recording_failed"
+                ),
+                None,
+            )
+
+        def named(found: dict | None) -> str:
+            return ((found or {}).get("translation_placeholders") or {}).get("dashboards", "")
+
         listed = (await socket.call("lovelace/dashboards/list")) or []
-        if not any(entry.get("url_path") == key for entry in listed):
-            await socket.call("lovelace/dashboards/create", url_path=key, title=key)
+        present = {entry.get("url_path") for entry in listed}
+        missing = [name for name in (key, other) if name not in present]
+        for name in missing:
+            await socket.call("lovelace/dashboards/create", url_path=name, title=name)
+        if missing:
             # Creating a dashboard runs a reconcile RECONCILE_DELAY later,
             # and one landing after the unlock below would close the gap
             # before `record_now` got the chance to.
@@ -4682,6 +4705,9 @@ async def check_record_now_closes_an_unrecorded_gap(access):
             gap = await socket.call("dashboard_history/history", dashboard=key)
             check("a failed recording is reported as a gap", gap.get("unrecorded") is True,
                   str(gap.get("unrecorded")))
+            raised_issue = await issue()
+            check("a failed recording raises a repair issue naming the dashboard",
+                  key in named(raised_issue), str(raised_issue))
             stuck = await socket.call("dashboard_history/record_now", dashboard=key)
             check("recording by hand says so while the cause stands",
                   stuck == {"recorded": False}, str(stuck))
@@ -4716,6 +4742,11 @@ async def check_record_now_closes_an_unrecorded_gap(access):
         finally:
             _lock_repository(locked=False)
 
+        await socket.call("lovelace/config/save", url_path=other, config=cfg("# another one"))
+        await _wait_until_recorded(socket, other)
+        still = await issue()
+        check("recording another dashboard does not clear it", key in named(still), str(still))
+
         closed = await socket.call("dashboard_history/record_now", dashboard=key)
         after = await socket.call("dashboard_history/history", dashboard=key)
         check(
@@ -4725,6 +4756,8 @@ async def check_record_now_closes_an_unrecorded_gap(access):
             and after["changes"][0]["same_as_now"] is True,
             f"{closed} {after.get('unrecorded')}",
         )
+        gone = await issue()
+        check("and the repair issue goes with it", gone is None, str(gone))
         check(
             "and words the entry like a save, not as an outside change",
             after["changes"][0]["message"] == f"{key}: 1 removed, 1 added",

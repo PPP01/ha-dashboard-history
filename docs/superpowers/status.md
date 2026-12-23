@@ -1,6 +1,6 @@
 # Aktueller Stand
 
-Stand: 2026-09-29. Dieses Dokument ist der Einstiegspunkt: was gebaut ist,
+Stand: 2026-12-23. Dieses Dokument ist der Einstiegspunkt: was gebaut ist,
 was noch offen ist, welche Module es gibt. Es ersetzt nicht die Spec — die
 bleibt bindend bei Widersprüchen — und nicht das Journal unter `plans/` und
 `reviews/`, das chronologisch und unverändert stehen bleibt. Bei jedem
@@ -33,6 +33,7 @@ Die Spec vergibt seit 2026-09-02 einen Buchstaben je größerem Vorhaben
 | — | Ganze entfernte Section parken – Issue #39 | Erledigt (2026-09-29) | `specs/2026-09-29-abschnitt-parken-design.md`, `plans/2026-09-29-abschnitt-parken.md` |
 | — | Ungespeicherte Änderungen in der Dashboard-Liste – oranger Streifen und Zähler (Issue #49). Regel: ein Dashboard zählt 0, wenn sein neuester Stand einer seiner Versionen gleicht (wie die Karte »Right now«) | Erledigt (2026-10-01) | `plans/2026-10-01-ungespeicherte-aenderungen-in-der-liste.md` (mit Nachtrag zur geänderten Regel), `reviews/2026-10-01-issue-49-*.md` |
 | — | Startdauer als sechster Diagnose-Sensor »Startup time« mit Bauzeit des Revisionsindex als Attribut, dazu Block `startup` im Diagnose-Bericht (Schema 2) (Issue #52) | Erledigt (2026-10-02) | `plans/2026-10-02-startdauer-sensor.md`, `reviews/2026-10-02-startdauer-sensor-review-*.md` |
+| — | Dienste unabhängig vom Config Entry, Misserfolg als Ausnahme, Reparaturhinweis bei misslungener Aufzeichnung – aus der Prüfung gegen Quality Scale und Marketplace | Erledigt (2026-12-23), noch nicht veröffentlicht | `plans/2026-12-23-dienste-und-reparaturhinweis.md`, `reviews/2026-12-23-*.md` |
 
 ## Laufzeit `forget` (Versionsmarken in einem Zug)
 
