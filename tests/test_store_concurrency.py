@@ -300,14 +300,18 @@ def test_repair_waits_for_forget(store, lock_guard):
     rewritten = store.resolve("HEAD")
     assert store.read_version("home", "home/v1.0.0").revision == rewritten
     assert store.descriptions() == {rewritten: "a note on home_v2"}
-    refs = Repo(str(store.path)).refs.as_dict()
+    with Repo(str(store.path)) as repo:
+        refs = repo.refs.as_dict()
+        # The branch HEAD points at, not a name: `init.defaultBranch` in the
+        # developer's own git configuration decides what it is called.
+        branch = repo.refs.follow(b"HEAD")[0][-1]
     assert set(refs) == {
         b"HEAD",
-        b"refs/heads/master",
+        branch,
         b"refs/notes/commits",
         b"refs/tags/home/v1.0.0",
     }
-    assert refs[b"refs/heads/master"].decode() == rewritten
+    assert refs[branch].decode() == rewritten
 
 
 # -- reads that deliberately do not wait ---------------------------------

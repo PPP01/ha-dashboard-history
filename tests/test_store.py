@@ -2584,7 +2584,11 @@ def test_forgetting_reports_a_held_lock_plainly(store):
     lock and say to restart.
     """
     store.write_snapshot("gone", "a: 1\n", "first")
-    lock = store.path / ".git" / "refs" / "heads" / "master.lock"
+    # The branch HEAD points at, not a name: `init.defaultBranch` in the
+    # developer's own git configuration decides what it is called.
+    with Repo(str(store.path)) as repo:
+        branch = repo.refs.follow(b"HEAD")[0][-1].decode()
+    lock = store.path / ".git" / f"{branch}.lock"
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.touch()
 
@@ -2592,7 +2596,7 @@ def test_forgetting_reports_a_held_lock_plainly(store):
         store.forget("gone")
 
     message = str(excinfo.value)
-    assert "master.lock" in message
+    assert lock.name in message
     assert "restart" in message.lower()
     assert not message.startswith("(")
 
