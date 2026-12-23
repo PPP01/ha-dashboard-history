@@ -1,5 +1,54 @@
 # Changelog
 
+## v0.12.0
+
+Actions that fail now raise an error, and a recording that failed shows
+up under Repairs. **Two things to check before updating:** scripts that
+read `error` from an action's answer, and the Home Assistant version —
+the floor is now **2025.7**.
+
+### Breaking: a failed action raises an error
+
+- An action that failed used to answer with an `error` field, and Home
+  Assistant took that for success: a script went on as if the restore
+  had happened. The script now stops with the reason.
+- If you read `error` from the answer in a script or automation, add
+  `continue_on_error: true` to that step instead. `docs/services.md`
+  describes which cases raise.
+- The panel is not affected.
+
+### Breaking: Home Assistant 2025.7 or newer
+
+- The stated minimum of 2024.11 never held for this integration's
+  current requirements: `dulwich` needs `urllib3` 2, which Home Assistant
+  only allows since 2025.7. On anything older the installation fails.
+  Older releases that name 2024.11 as their minimum are affected too.
+
+### A failed recording shows under Repairs
+
+- A recording that failed was only visible in the log. A repair issue
+  now names the dashboards that are missing from the history, and goes
+  away once they are recorded.
+- If the history folder cannot be used at startup, the integration still
+  loads and keeps listening. Once the folder is repaired, recording
+  resumes without a reload.
+
+### Fixed
+
+- Actions called while the integration is not loaded now say so. They
+  used to go on writing to a history nobody was recording.
+- Three leftover diagnostic warnings about deleted dashboards no longer
+  appear in the log.
+
+### Documentation
+
+- The instructions cover the Marketplace, which replaces HACS in Home
+  Assistant 2026.11, next to HACS.
+- The README says that removing the integration keeps the history, and
+  where it lies.
+- Built-in pages such as Energy or History are not dashboards, and the
+  docs now explain why they are missing from the list.
+
 ## v0.11.3
 
 Fixes v0.11.2, whose `manifest.json` was empty by mistake: Home Assistant
