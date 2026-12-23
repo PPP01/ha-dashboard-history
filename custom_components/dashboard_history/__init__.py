@@ -8,16 +8,32 @@ from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
-from . import panel, websocket_api
+from . import panel, services, websocket_api
 from .capture import HistoryCapture
 from .const import DOMAIN, EVENT_HISTORY_UPDATED, PLATFORMS, REPO_DIRNAME
 from .coordinator import MeasurementCoordinator
 from .milestones import Milestones
-from .services import async_register
 from .store import ForgetRaceError, HistoryStore
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register what belongs to Home Assistant's run, not to the entry.
+
+    Actions, commands and static paths are registered once and stay.
+    That way an automation calling an action while the entry is unloaded
+    hears that it is not loaded, rather than that no such action exists.
+    """
+    services.async_register(hass)
+    websocket_api.async_register(hass)
+    await panel.async_serve(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -45,8 +61,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Registered before the recording starts, on purpose: if the repository
     # cannot be created, an interface that answers with the reason is more
     # use than one that is not there at all.
-    await async_register(hass)
-    websocket_api.async_register(hass)
     await panel.async_register(hass)
 
     # The platform goes up, the first refresh is not waited for. The

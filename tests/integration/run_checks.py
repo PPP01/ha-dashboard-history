@@ -153,7 +153,7 @@ def wait_for_api(seconds: int = 180) -> bool:
 
 
 def wait_for_integration(access: str, seconds: int = 120) -> bool:
-    """Wait until the integration's services are actually registered.
+    """Wait until the integration's config entry is actually loaded.
 
     /manifest.json answers long before this. On a restart the config entry
     is already there, so ensure_integration returns at once - and the very
@@ -161,14 +161,21 @@ def wait_for_integration(access: str, seconds: int = 120) -> bool:
     integration up yet. That produced two false failures and a crash, twice
     in a row, and cost a container restart to chase. A readiness signal has
     to be the thing the checks depend on, not the nearest thing answering.
+
+    Which is why this no longer looks at the registered actions: they are
+    registered before the entry is set up, and stay while it is unloaded.
     """
     headers = {"Authorization": f"Bearer {access}"}
     deadline = time.time() + seconds
     while time.time() < deadline:
         try:
-            answer = requests.get(f"{BASE}/api/services", headers=headers, timeout=10)
+            answer = requests.get(
+                f"{BASE}/api/config/config_entries/entry", headers=headers, timeout=10
+            )
             if answer.status_code == 200 and any(
-                entry.get("domain") == "dashboard_history" for entry in answer.json()
+                entry.get("domain") == "dashboard_history"
+                and entry.get("state") == "loaded"
+                for entry in answer.json()
             ):
                 return True
         except requests.RequestException:
@@ -4031,6 +4038,40 @@ async def run_permissions(access: str) -> None:
                 await socket.call("config/auth/delete", user_id=made["user"]["id"])
 
 
+async def run_unloaded(access: str) -> None:
+    """The actions outlive the entry, and say so instead of working on.
+
+    They used to keep the store they were registered with, so an action
+    called after the entry was disabled went on writing to a history
+    nobody was recording any more.
+    """
+    entry = entry_id(access)
+    async with Socket(access) as socket:
+        await socket.call("config_entries/disable", entry_id=entry, disabled_by="user")
+        try:
+            listed = await socket.call("get_services")
+            check(
+                "the actions stay registered while the entry is unloaded",
+                "history" in listed.get("dashboard_history", {}),
+            )
+            refused = ""
+            try:
+                await socket.call(
+                    "call_service", domain="dashboard_history", service="history",
+                    service_data={"dashboard": TARGET}, return_response=True,
+                )
+            except RuntimeError as err:
+                refused = str(err)
+            check(
+                "and refuse with a reason",
+                "service_validation_error" in refused and "not loaded" in refused,
+                refused,
+            )
+        finally:
+            await socket.call("config_entries/disable", entry_id=entry, disabled_by=None)
+    check("the integration comes back", wait_for_integration(access))
+
+
 async def run_milestones(access: str) -> None:
     """The versions nobody asked for.
 
@@ -4993,6 +5034,8 @@ if __name__ == "__main__":
     asyncio.run(run(access))
     print("\n  -- Wer darf: nur Administratoren --")
     asyncio.run(run_permissions(access))
+    print("\n  -- Dienste ohne geladene Integration --")
+    asyncio.run(run_unloaded(access))
     print("\n  -- Lebenszyklus eines Dashboards: anlegen, umbenennen, löschen, zurückholen --")
     asyncio.run(run_lifecycle(access))
     print("\n  -- Endgueltiges Loeschen --")

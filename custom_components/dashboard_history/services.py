@@ -21,22 +21,44 @@ from __future__ import annotations
 import logging
 
 import voluptuous as vol
-from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
 from . import operations
 from .const import DOMAIN, KEEP_AS_VERSION
 from .snapshot import async_get_all_configs
+from .store import HistoryStore
 
 _LOGGER = logging.getLogger(__name__)
 
 DASHBOARD = vol.Schema({vol.Required("dashboard"): cv.string})
 
 
-async def async_register(hass: HomeAssistant) -> None:
-    """Register every service."""
-    store = hass.data[DOMAIN]["store"]
+def _loaded_store(hass: HomeAssistant) -> HistoryStore:
+    """The store of the loaded entry, or a refusal that says why not.
+
+    Asked for on every call, never kept: the actions outlive the entry,
+    and a store remembered from registration would go on answering, and
+    writing, after the entry was unloaded.
+    """
+    store = hass.data.get(DOMAIN, {}).get("store")
+    if store is None:
+        raise ServiceValidationError(
+            "Dashboard History is not set up or not loaded"
+        )
+    return store
+
+
+@callback
+def async_register(hass: HomeAssistant) -> None:
+    """Register every service. Once, from `async_setup`."""
 
     async def debug_snapshot(call: ServiceCall) -> dict:
         """Report what the integration can currently see.
@@ -57,22 +79,26 @@ async def async_register(hass: HomeAssistant) -> None:
         }
 
     async def history(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_history(
             hass, store, call.data["dashboard"], call.data.get("limit", 50)
         )
 
     async def search(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_search(
             hass, store, call.data["dashboard"], call.data["text"],
             call.data.get("limit", 50),
         )
 
     async def deleted_since(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_deleted_since(
             hass, store, call.data["dashboard"], call.data["revision"]
         )
 
     async def restore_deleted(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_restore_deleted(
             hass,
             store,
@@ -87,6 +113,7 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def restore_state(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_restore_state(
             hass,
             store,
@@ -98,6 +125,7 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def undo_change(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_undo_change(
             hass,
             store,
@@ -111,16 +139,19 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def describe(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_describe(
             hass, store, call.data["revision"], call.data.get("text", "")
         )
 
     async def explain(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_explain(
             hass, store, call.data["dashboard"], call.data["revision"]
         )
 
     async def compare(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_compare(
             hass,
             store,
@@ -130,16 +161,19 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def forget(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_forget(
             hass, store, call.data["dashboard"], bool(call.data.get("confirm"))
         )
 
     async def next_versions(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_next_versions(
             hass, store, call.data["dashboard"]
         )
 
     async def create_version(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_create_version(
             hass,
             store,
@@ -151,6 +185,7 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def retitle_version(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_retitle_version(
             hass,
             store,
@@ -161,6 +196,7 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def remove_version(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_remove_version(
             hass,
             store,
@@ -170,6 +206,7 @@ async def async_register(hass: HomeAssistant) -> None:
         )
 
     async def versions(call: ServiceCall) -> dict:
+        store = _loaded_store(hass)
         return await operations.async_versions(
             hass, store, call.data.get("dashboard")
         )

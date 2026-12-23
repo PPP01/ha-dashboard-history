@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 
 from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 
 from .const import (
@@ -88,20 +89,22 @@ async def _async_module_url(hass: HomeAssistant) -> str:
         return f"{_MODULE_URL}?v={PANEL_VERSION}"
 
 
-async def _async_serve_module(hass: HomeAssistant) -> None:
-    """Make panel.js and its parts reachable, on whichever API this has."""
-    paths = [(_MODULE_URL, str(_SOURCE)), (_PARTS_URL, str(_PARTS))]
-    register_many = getattr(hass.http, "async_register_static_paths", None)
-    if register_many is not None:
-        from homeassistant.components.http import StaticPathConfig  # noqa: PLC0415
+async def async_serve(hass: HomeAssistant) -> None:
+    """Make panel.js and its parts reachable. Once, from `async_setup`.
 
-        await register_many(
-            [StaticPathConfig(url, source, False) for url, source in paths]
+    Apart from the panel itself because a static path cannot be taken
+    back: registered with the entry, it would be registered again on
+    every reload.
+    """
+    try:
+        await hass.http.async_register_static_paths(
+            [
+                StaticPathConfig(_MODULE_URL, str(_SOURCE), False),
+                StaticPathConfig(_PARTS_URL, str(_PARTS), False),
+            ]
         )
-        return
-    # Older releases only had the singular, synchronous form.
-    for url, source in paths:
-        hass.http.register_static_path(url, source, False)
+    except Exception:  # noqa: BLE001 - a missing panel costs a view, nothing more
+        _LOGGER.exception("Could not serve the Dashboard History panel")
 
 
 async def async_register(hass: HomeAssistant) -> bool:
@@ -109,7 +112,6 @@ async def async_register(hass: HomeAssistant) -> bool:
     if PANEL_URL_PATH in hass.data.get("frontend_panels", {}):
         return True
     try:
-        await _async_serve_module(hass)
         await panel_custom.async_register_panel(
             hass,
             frontend_url_path=PANEL_URL_PATH,
