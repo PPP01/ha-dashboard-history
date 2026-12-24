@@ -15,7 +15,7 @@ This document lists the exact, measured boundaries of **Dashboard History**, whe
 
 Home Assistant's own default dashboard — the one titled **Overview**, present on every installation before you create any dashboard of your own — is a storage-mode dashboard like any other, but it starts out **with no configuration ever written for it**. Until it is saved for the first time, Home Assistant assembles it on the fly from your areas and entities instead of reading a stored file, and asking it for its configuration raises `ConfigNotFound` — Home Assistant's own way of saying there is nothing saved to return, not an error.
 
-Dashboard History reads dashboards straight from Home Assistant's in-memory Lovelace objects, and it treats `ConfigNotFound` as *this dashboard was never saved*, skipping it rather than recording it as empty. The practical effect: an untouched default dashboard does not show up in Dashboard History's own dashboard list either — not hidden, not a bug, simply never handed a configuration to read.
+Dashboard History reads dashboards straight from Home Assistant's in-memory Lovelace objects, and it treats `ConfigNotFound` as *this dashboard was never saved*, skipping it rather than recording it as empty. The practical effect: an untouched default dashboard does not show up in Dashboard History's own dashboard list either — not hidden, not a bug, simply never handed a configuration to read. The [dashboard check](user-guide.md#dashboard-check) does name it.
 
 The same is technically true of any dashboard you create yourself before its very first save — but in practice you save a custom dashboard within moments of creating it, while the default **Overview** is the one dashboard many installations never edit at all, so it is the case this actually shows up in. The moment you edit it once, in Home Assistant's own dashboard editor, Home Assistant writes its first configuration, and from then on it is tracked exactly like any dashboard you created — with full history starting from that first save. Nothing from before that edit can be recovered, because nothing before it was ever written down.
 
@@ -48,7 +48,7 @@ The real-world figures quoted here and elsewhere in the documentation (how many 
 | …and was edited in the same save | Same | **Refuses** | Adds older copy as duplicate | **Works** |
 | …and another view occupies its index | Same | **Refuses** | Writes into other view | **Works** |
 | **View URL path changed** | `1 view removed, 1 view added` | **Exact** | Adds older view copy | **Works** |
-| **URL path added to a view that had none** (dashboard check or editor) | `1 view removed, 1 view added` | In a dashboard with several views **refuses** for older changes, on every view; with a single view still **exact** until a second view is added | Adds older view copy | **Works** |
+| **URL path added to a view that had none** (dashboard check or editor) | `1 view removed, 1 view added` | In a dashboard with several views **refuses** for older changes, on every view, and adding the path cannot be undone on its own either; with a single view still **exact** until a second view is added | Adds older view copy | **Works** |
 | **Path freed and reused** by a new view | Treated as card edits | Writes old cards into new view | — | **Works** |
 | **Two views sharing one path** | Treated as cards removed | **Refuses** | **Refuses** | **Works** |
 

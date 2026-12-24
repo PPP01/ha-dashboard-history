@@ -90,7 +90,7 @@ Any action that writes to a dashboard or rewrites history (`restore_state`, `und
 - `checked` — `false` if the dashboards could not be checked right now; the lists are then empty.
 - `failed` — titles of dashboards that could not be read.
 - `dashboards` — every dashboard with hints, and every hidden one: `key`, `title`, `hidden`, and `hints`. A hint holds `rule` (`missing_path` or `duplicate_path`), `view` (position, counted from 0), `title`, `path`, `suggestion` and `edit_url`.
-- `unrecorded` — dashboards without a history: `key`, `title`, `reason` (`never_saved`, `yaml` or `unsafe_key`) and `hidden`.
+- `unrecorded` — dashboards without a history: `key`, `title`, `reason` (`never_saved` for one without a saved configuration, `yaml` or `unsafe_key`) and `hidden`.
 
 `fix_paths` is used twice:
 
@@ -213,6 +213,8 @@ data:
           path: home
 response_variable: preview
 ```
+
+The template in step 2 reads `preview` only within the same script or automation. In **Developer Tools → Actions**, paste the `stamp` from the preview instead.
 
 ```yaml
 # Step 2: The same views and paths, with the stamp from the preview

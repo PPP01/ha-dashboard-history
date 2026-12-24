@@ -8,10 +8,15 @@
   shows which dashboards have views without one, or sharing one, before
   an undo is refused. One entry under Repairs says so too.
 - A missing or shared path can be fixed from the panel, one view or all
-  at once, after a preview. In a dashboard with several views, older
-  changes can then no longer be undone one by one; the preview says so.
+  at once, after a preview. A missing path costs something in a
+  dashboard with several views: older changes can then no longer be
+  undone one by one, and the preview warns there. A shared path costs
+  nothing.
 - A dashboard can be hidden from the check.
-- The overview also names dashboards that are not recorded, and why.
+- The check also names dashboards that are not recorded because they
+  have no saved configuration, are kept in a YAML file or have a URL
+  that cannot be a file name. Ones that cannot be read are listed as
+  such.
 - Two new actions: `dashboard_history.checkup` and
   `dashboard_history.fix_paths`.
 

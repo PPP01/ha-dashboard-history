@@ -15,7 +15,7 @@ The dashboard list reflects your personal sidebar, in your sidebar's order:
 - Dashboards that are hidden from the sidebar (either globally or for your user) are folded away at the bottom under **Not in the sidebar (N)**.
 - A dashboard that holds changes no version carries yet shows an **orange count** (and stripe) in the list, so you can see which ones are worth a version without opening each. A dashboard whose newest state equals one of its versions counts as clean.
 - If you rearrange your sidebar in another tab, click the **reload icon** in the top right to refresh the list.
-- The default, untouched **Overview** dashboard does not appear at all — it has no stored configuration to read until you edit it once yourself. See [Limitations & Boundaries](limitations.md#dashboards-that-never-appear).
+- The default, untouched **Overview** dashboard does not appear in this list — it has no stored configuration to read until you edit it once yourself. The [dashboard check](#dashboard-check) does name it. See [Limitations & Boundaries](limitations.md#dashboards-that-never-appear).
 
 ### Dashboard check
 
@@ -36,10 +36,11 @@ The check runs when Home Assistant starts, after a dashboard is saved, created o
 
 **Fixing:**
 - **Fix…** opens the preview for one view. **Fix all** does the same for every dashboard that is not hidden.
-- Each view gets a suggested path, made from its title. You can change it. A path may hold letters without accents, digits, `-` and `_`, but must not be just a number. No two views of a dashboard may end up with the same one.
+- Each view gets a suggested path, made from its title. You can change it. A path may hold letters without accents, digits, `-` and `_`, but must not be just a number or `hass-unused-entities`. No two views of a dashboard may end up with the same one.
 - With several views in the list, you can untick the ones you want to leave as they are.
 - **Technical details** shows the exact change. Nothing is written until you click **Save**.
 - Before saving, Dashboard History records the current state. A dashboard that changed since the preview, or whose state cannot be recorded, is not written. The others still are, and a message says what was not saved.
+- A dashboard whose preview shows an error, such as an invalid or duplicate path, is left out when saving.
 - **Open in editor** takes you to the view in Home Assistant's editor, if you would rather set the path yourself.
 
 **What a new path costs.** Read this before you fix an older dashboard:
@@ -52,7 +53,7 @@ The check runs when Home Assistant starts, after a dashboard is saved, created o
 
 **Hiding.** If you would rather leave a dashboard as it is, click **Hide**. Its hints are no longer counted, **Fix all** skips it, and Repairs no longer names it. New hints for it stay quiet too. Hiding applies to all admins. **Show again**, under **Hidden**, brings it back.
 
-**Not recorded.** The check also names dashboards that have no history, and says why: never saved, kept in a YAML file, or a URL that cannot be used as a file name. This is information, not a hint. You can hide it as well. If a hidden dashboard that was never saved gets saved later, its hints show up again.
+**Not recorded.** The check also names dashboards that are not recorded for one of these reasons: no saved configuration, kept in a YAML file, or a URL that cannot be used as a file name. A dashboard that cannot be read is listed under **Could not be read** instead. This is information, not a hint. You can hide it as well. If a hidden dashboard without a saved configuration gets one later, its hints are then shown as for any other dashboard.
 
 ### Current state indicators
 

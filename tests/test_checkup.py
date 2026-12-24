@@ -189,6 +189,26 @@ def test_on_a_single_view_older_undos_survive():
     assert not checkup.costs_undo(after, {0: "home"})
 
 
+def test_a_single_view_loses_older_undos_once_a_second_view_arrives():
+    before = board(view("Home", None, ["a.1", "a.2"]))
+    after = board(view("Home", None, ["a.1"]))
+    for fix, blocked in (({}, False), ({0: "home"}, True)):
+        today = checkup.apply_paths(after, fix)
+        today["views"].append(view("New", "new"))
+        assert bool(plan_undo(before, after, today).blocked) is blocked
+
+
+def test_put_back_after_a_resolved_shared_path_offers_a_card_that_is_not_missing():
+    before = board(view("A", "x", ["a.1"]), view("B", "x", ["b.1"]))
+    fixed = checkup.apply_paths(before, {1: "b"})
+    offered = [item for item in find_removed(before, fixed) if item.kind == "card"]
+    assert [item.payload["entity"] for item in offered] == ["b.1"]
+    assert fixed["views"][1]["cards"] == before["views"][1]["cards"]
+    again = restore.reinsert(fixed, offered[0])
+    cards = [card["entity"] for v in again["views"] for card in v["cards"]]
+    assert cards.count("b.1") == 2
+
+
 def test_put_back_offers_the_view_as_it_was_before_the_path():
     before = board(view("A", "a"), view("B", None, ["b.1"]))
     fixed = checkup.apply_paths(before, {1: "b"})

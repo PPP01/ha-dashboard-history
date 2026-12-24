@@ -4230,6 +4230,26 @@ async def run_checkup(access: str) -> None:
                 str(found),
             )
 
+            # A reload starts from what is stored: without the counts
+            # there, every hint would be new and undo the "ignore".
+            reloaded = await asyncio.to_thread(reload_entry, access)
+            # In a thread: it opens an event loop of its own.
+            revisions = (await asyncio.to_thread(entity_ids, access)).get("revisions", "")
+
+            async def reading() -> str | None:
+                return entity_state(access, revisions)
+
+            # The opening pass is over once this reads again; the next
+            # save then finds the check listening.
+            await _wait_for(reading, lambda value: value not in (None, "unknown"), 60)
+            await socket.call("dashboard_history/checkup")
+            found = await issue()
+            check(
+                "and stays ignored after a reload",
+                reloaded and found.get("ignored") is True,
+                f"reloaded={reloaded} {found}",
+            )
+
             await save(two, None)
             found = await issue()
             check(

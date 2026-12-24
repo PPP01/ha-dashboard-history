@@ -10014,7 +10014,7 @@ def test_a_title_is_text_and_never_markup(checkup_markup):
 
 def test_nothing_to_do_is_said_and_offers_no_button(checkup_markup):
     assert "data-fix-all" not in checkup_markup["clean"]
-    assert "Nothing to fix" in checkup_markup["clean"]
+    assert "Nothing to fix. Every recorded view has" in checkup_markup["clean"]
 
 
 def test_all_clear_is_never_said_about_what_was_not_read(checkup_markup):
@@ -10025,7 +10025,7 @@ def test_all_clear_is_never_said_about_what_was_not_read(checkup_markup):
 
 
 def test_all_clear_is_not_said_over_hidden_hints(checkup_markup):
-    # "Every view has a URL path of its own" would simply be untrue.
+    # "Every recorded view has a URL path of its own" would simply be untrue.
     assert "Nothing to fix" not in checkup_markup["onlyHidden"]
 
 
@@ -10040,8 +10040,10 @@ def test_the_line_above_the_history_only_stands_where_there_is_something(checkup
     assert "2 hints for" in checkup_markup["twoHints"]
 
 
-def test_a_dashboard_never_saved_says_when_its_history_starts(checkup_markup):
-    assert "it has never been saved" in checkup_markup["neverSaved"]
+def test_a_dashboard_without_a_configuration_says_when_recording_starts(checkup_markup):
+    # Also what a deleted configuration leaves behind, so "never saved" would be untrue.
+    assert "it has no saved configuration" in checkup_markup["neverSaved"]
+    assert "starts with the next edit" in checkup_markup["neverSaved"]
 
 
 def test_a_yaml_dashboard_says_why_it_is_not_recorded(checkup_markup):

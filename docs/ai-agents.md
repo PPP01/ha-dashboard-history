@@ -42,11 +42,13 @@ Details that are easy to miss:
 ## Give new views a URL path
 
 A view without a `path`, or sharing one with another view, is only known
-by its position, and single changes to it often cannot be undone later.
+by its position, and single changes anywhere on that dashboard, not only
+in that view, often cannot be undone later.
 When you create a view, give it a `path` of its own right away. To fix
 existing ones:
 
 1. Call `dashboard_history.checkup` to see which views are affected.
+   Leave entries with `hidden: true` alone unless asked.
 2. Call `dashboard_history.fix_paths` without `confirm`. You get, per
    dashboard, the `diff`, a `stamp` and `costs_undo`.
 3. Tell the person what would change. Where `costs_undo` is `true`,
@@ -54,6 +56,9 @@ existing ones:
    one by one, so ask before you go on.
 4. Call `fix_paths` with `confirm: true`, the same `fixes` and the
    `stamp` of each dashboard. Check `applied` for every dashboard.
+   If you left `fixes` out in the preview, build it from the answer: `key`
+   becomes `dashboard`, `chosen` becomes `path`, and each view holds only
+   `view` and `path`.
 
 `view` is the position in `views`, counted from 0. The fields and a YAML
 example are in the [actions reference](services.md#fixing-url-paths).

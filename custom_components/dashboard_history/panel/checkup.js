@@ -44,7 +44,7 @@ const SENTENCES = {
 
 const REASONS = {
   never_saved:
-    "Not recorded: it has never been saved. Its history starts with your first edit.",
+    "Not recorded: it has no saved configuration. Recording starts with the next edit.",
   yaml:
     "Not recorded: it is kept in a YAML file, which Dashboard History cannot write back.",
   unsafe_key:
@@ -125,7 +125,7 @@ export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => 
   const status = line(
     failedNow ? UNCHECKED
       : latest === "pending" && !total ? CHECKING
-        : allClear ? "Nothing to fix. Every view has a URL path of its own." : "");
+        : allClear ? "Nothing to fix. Every recorded view has a URL path of its own." : "");
   const hinted = data.dashboards
     .filter((d) => !d.hidden && d.hints.length)
     .map((d) =>
