@@ -75,6 +75,7 @@ let UNRECORDED, unrecordedChip, recordButton;
 let DIALOGS;
 let renderSimple, steps, spanOf;
 let splitBySidebar, defaultPanelPath, arrangementFrom;
+let hintCount, renderCheckupButton, renderHintLine, renderCheckup;
 
 const partsReady = Promise.all([
   import(`./panel/style.js${PARTS}`),
@@ -83,7 +84,8 @@ const partsReady = Promise.all([
   import(`./panel/dialogs.js${PARTS}`),
   import(`./panel/simple.js${PARTS}`),
   import(`./panel/sidebar.js${PARTS}`),
-]).then(([style, render, rows, dialogs, simple, sidebar]) => {
+  import(`./panel/checkup.js${PARTS}`),
+]).then(([style, render, rows, dialogs, simple, sidebar, checkup]) => {
   STYLE = style.STYLE;
   ({ escape, renderDiff, renderPlain, when, whenRange, joinNames } = render);
   ({ sections, someNames, renderRow, versionHead, currentStateRow, nowChip, undoButton, saveButton } = rows);
@@ -91,6 +93,7 @@ const partsReady = Promise.all([
   ({ DIALOGS } = dialogs);
   ({ renderSimple, steps, spanOf } = simple);
   ({ splitBySidebar, defaultPanelPath, arrangementFrom } = sidebar);
+  ({ hintCount, renderCheckupButton, renderHintLine, renderCheckup } = checkup);
 });
 
 // Where the chosen mode is remembered. In the browser and not in the
@@ -238,6 +241,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // showing, and a hidden element answers 0.
     this._diffScroll = 0;
     this._caret = null;
+    // The answer of `checkup`, or null while there is none, and what the
+    // main column shows: a dashboard's "history" or the "checkup".
+    this._checkup = null;
+    this._view = "history";
     // The versions holding exactly what the dashboard holds now, worked
     // out by the server against *every* version. Read rather than
     // recomputed: doing it here means doing it over the loaded window,
@@ -353,7 +360,7 @@ class DashboardHistoryPanel extends HTMLElement {
     // doing it. It exists apart from the other two because a search or
     // an older page must not invalidate a preview, and picking another
     // dashboard must.
-    this._tickets = { changes: 0, detail: 0, search: 0, write: 0 };
+    this._tickets = { changes: 0, detail: 0, search: 0, write: 0, checkup: 0 };
   }
 
   /**
@@ -1110,6 +1117,7 @@ class DashboardHistoryPanel extends HTMLElement {
 
   /** Read everything again, keeping the row that is open if it survives. */
   async _refresh() {
+    this._loadCheckup();
     const [listed] = await Promise.all([
       this._call("dashboards"),
       this._loadSidebar(),
@@ -1331,6 +1339,9 @@ class DashboardHistoryPanel extends HTMLElement {
     // Only the first load can be a cold one; a reload after a forget or
     // a recorded change has its list on screen already.
     if (this._dashboards === null) this._watchWarmup();
+    // Beside the list and not awaited with it: a check that is slow or
+    // fails must not keep anybody from their dashboards.
+    this._loadCheckup();
     const [result] = await Promise.all([
       this._guard(() => this._call("dashboards")),
       this._loadSidebar(),
@@ -1395,6 +1406,59 @@ class DashboardHistoryPanel extends HTMLElement {
   }
 
   /**
+   * Ask for the dashboard check in the background.
+   *
+   * Failures are swallowed, and the previous answer stands: the check is
+   * an aside, and whoever opens the overview asks again anyway.
+   */
+  async _loadCheckup() {
+    const mine = this._claim("checkup");
+    try {
+      const answer = await this._call("checkup");
+      if (!mine()) return;
+      this._checkup = answer;
+      this._render();
+    } catch {
+      // Nobody asked.
+    }
+  }
+
+  /**
+   * Show the overview, with a fresh answer behind it.
+   *
+   * The view is switched before the question goes out, and the answer
+   * only replaces `_checkup`: one that arrives after somebody has picked
+   * a dashboard must not bring the overview back.
+   */
+  async _openCheckup() {
+    this._view = "checkup";
+    this._pane = "detail";
+    // A preview still being fetched belongs to the page being left.
+    this._claim("write");
+    this._backToTheTop();
+    const mine = this._claim("checkup");
+    const answer = await this._guard(
+      () => this._call("checkup"),
+      () => this._view === "checkup" && (mine() || this._checkup === null),
+    );
+    if (!answer || !mine()) return;
+    this._checkup = answer;
+    this._render();
+  }
+
+  /** Hide or show one entry; the server answers with the check anew. */
+  async _hideHints(key, what, hidden) {
+    const mine = this._claim("checkup");
+    const answer = await this._guard(
+      () => this._call("hide_hints", { dashboard: key, what, hidden }),
+      () => this._view === "checkup",
+    );
+    if (!answer || !mine()) return;
+    this._checkup = answer;
+    this._render();
+  }
+
+  /**
    * Put the top of the panel back in front of whoever just clicked.
    *
    * With enough dashboards the sidebar is longer than the window, so the
@@ -1450,6 +1514,7 @@ class DashboardHistoryPanel extends HTMLElement {
    */
   _pick(key) {
     this._pane = "detail";
+    this._view = "history";
     if (key === this._selected) {
       this._render();
       return;
@@ -1458,6 +1523,7 @@ class DashboardHistoryPanel extends HTMLElement {
   }
 
   async _select(key) {
+    this._view = "history";
     const mine = this._claim("changes");
     this._claim("detail"); // the open row went with the old selection
     // And so did any preview that was fetched for it. See `_confirm`:
@@ -2616,6 +2682,7 @@ class DashboardHistoryPanel extends HTMLElement {
   }
 
   async _loadDashboardsQuietly() {
+    this._loadCheckup();
     try {
       const result = await this._call("dashboards");
       this._dashboards = result.dashboards || [];
@@ -3360,10 +3427,15 @@ class DashboardHistoryPanel extends HTMLElement {
     const chip = pending
       ? `<span class="pending" title="${pending} ${unsaved}">${pending}<span class="sr"> ${unsaved}</span></span>`
       : "";
+    const count = hintCount(this._checkup, d.key);
+    const said = `${count} ${count === 1 ? "hint" : "hints"} in the dashboard check`;
+    const mark = count
+      ? `<span class="hintmark" title="${said}"><span aria-hidden="true">! ${count}</span><span class="sr"> ${said}</span></span>`
+      : "";
     return `
         <button class="dash${d.exists ? "" : " deleted"}${pending ? " untidy" : ""}" data-key="${escape(d.key)}"
-                aria-current="${d.key === this._selected}">
-          <span>${escape(d.title)}${d.exists ? "" : '<span class="gone">deleted</span>'}${chip}</span>
+                aria-current="${this._view !== "checkup" && d.key === this._selected}">
+          <span>${escape(d.title)}${d.exists ? "" : '<span class="gone">deleted</span>'}${chip}${mark}</span>
           <span class="key">${escape(d.key)}</span>
         </button>`;
   }
@@ -3436,10 +3508,15 @@ class DashboardHistoryPanel extends HTMLElement {
         );
       return '<p class="empty muted">Reading the history\u2026</p>';
     }
+    // Above the list and ahead of the empty case: a dashboard that was
+    // never saved is one of the things the check has to say.
+    const check = renderCheckupButton(
+      hintCount(this._checkup), this._view === "checkup");
     if (!this._dashboards.length)
-      return '<p class="empty muted">Nothing recorded yet.</p>';
+      return `${check}<p class="empty muted">Nothing recorded yet.</p>`;
     const { sidebar, apart, dead } = this._orderedDashboards();
     return (
+      check +
       sidebar.map((d) => this._renderDashboard(d)).join("") +
       this._fold("apart", "Not in the sidebar", apart) +
       this._fold("dead", "Deleted", dead)
@@ -3805,6 +3882,7 @@ class DashboardHistoryPanel extends HTMLElement {
    * tool to look at.
    */
   _selectedTitle() {
+    if (this._view === "checkup") return "Dashboard check";
     if (!this._selected) return "";
     const dashboard = (this._dashboards ?? []).find((d) => d.key === this._selected);
     return dashboard?.title || this._selected;
@@ -3816,6 +3894,12 @@ class DashboardHistoryPanel extends HTMLElement {
     // arrived is an instruction they cannot follow. Everything else
     // here belongs to a dashboard already chosen and is drawn whether
     // the list has answered or not.
+    if (this._view === "checkup")
+      // No answer and nothing on its way is a failed one.
+      return renderCheckup(
+        this._checkup ?? (this._busy ? null : { checked: false }),
+        this._verOpen.has("checkup-hidden"),
+      );
     if (!this._selected)
       return this._dashboards === null
         ? ""
@@ -3836,9 +3920,11 @@ class DashboardHistoryPanel extends HTMLElement {
              <button class="act ghost" data-forget="1">Forget for good</button>
            </div>`
         : "";
+    const above =
+      banner + renderHintLine(hintCount(this._checkup, this._selected));
     if (this._mode === "simple")
       return (
-        banner +
+        above +
         renderSimple({
           // Both lists. The rows are what the search left; the sentence
           // at the top of the page is about the dashboard, and a search
@@ -3873,7 +3959,7 @@ class DashboardHistoryPanel extends HTMLElement {
     // crowned row's own tag-vs-revision duplicate has always been left
     // alone - doubling a pick is harmless, it only ever answers "No
     // difference" back.
-    const topBar = banner;
+    const topBar = above;
     const shown = this._shown();
     // Nobody has answered yet: the walk is out, or the query is too
     // short to send. The note above the list says which, and a sentence
@@ -4273,7 +4359,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // On the host, because the bar and the layout are siblings and a
     // rule on one cannot reach the other. "list" whenever nothing is
     // selected, so the back arrow cannot appear over an empty choice.
-    this.setAttribute?.("data-pane", this._selected ? this._pane : "list");
+    // The overview is something to show without any dashboard.
+    const overview = this._view === "checkup";
+    const detail = overview || Boolean(this._selected);
+    this.setAttribute?.("data-pane", detail ? this._pane : "list");
     // The next line replaces every node, including any the diff watcher
     // is holding. Here and not at the top of this method: a render that
     // turned back at the open-dialog guard above has replaced nothing,
@@ -4291,7 +4380,7 @@ class DashboardHistoryPanel extends HTMLElement {
              </svg>
            </button>`
         : ""}
-        ${this._selected
+        ${detail
         ? `<button class="back" data-back="1" title="Back to the dashboard list"
                    aria-label="Back to the dashboard list">
              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -4311,7 +4400,7 @@ class DashboardHistoryPanel extends HTMLElement {
         <div class="side">${this._renderSide()}</div>
         <div class="mainwrap">
           <div class="main">
-            ${this._selected ? this._renderSearch() : ""}
+            ${this._selected && !overview ? this._renderSearch() : ""}
             ${this._renderMain()}
           </div>
           ${this._busy ? SPINNER : ""}
@@ -4399,6 +4488,11 @@ class DashboardHistoryPanel extends HTMLElement {
       event.stopPropagation();
       this._openReplace(element.dataset.replace);
     });
+    onClick("[data-checkup]", () => this._openCheckup());
+    onClick("[data-hide]", (element) =>
+      this._hideHints(element.dataset.hide, element.dataset.what, true));
+    onClick("[data-show]", (element) =>
+      this._hideHints(element.dataset.show, element.dataset.what, false));
     onClick("[data-forget]", () => this._forget());
     onClick("[data-older]", () => this._loadOlder());
     onClick("[data-wider]", () => this._searchWider());

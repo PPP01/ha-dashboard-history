@@ -444,6 +444,68 @@ export const STYLE = `
     text-transform: uppercase;
     cursor: pointer;
   }
+  /* The dashboard check. The mark in the list is outlined, not filled:
+     the filled orange number beside it counts unsaved changes. */
+  .checkbtn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 12px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--divider-color, #e0e0e0);
+    background: none;
+    color: var(--primary-color, #03a9f4);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .checkbtn:hover,
+  .checkbtn[aria-current="true"] { background: var(--secondary-background-color, #fafafa); }
+  .hintmark {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--accent-color, #ff9800);
+    border-radius: 8px;
+    color: var(--primary-text-color, #212121);
+    font-size: 11px;
+    vertical-align: 1px;
+  }
+  .hintline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding: 12px 16px;
+    border: 1px solid var(--accent-color, #ff9800);
+    border-radius: 8px;
+  }
+  .hintline .grow { flex: 1 1 auto; }
+  /* Titles, paths and links are the user's and can be one long word. */
+  .checkhead, .entry-check, .hintline { overflow-wrap: anywhere; }
+  .checkhead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+  }
+  .checkhead h2 { margin: 0; font-size: 18px; }
+  .checkhead h3 { margin: 0; font-size: 15px; min-width: 0; }
+  .entry-check { padding: 12px 16px; }
+  .entry-check p { margin: 4px 0; }
+  .hintlist { margin: 0; padding: 0; list-style: none; }
+  .hintlist li {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--divider-color, #e0e0e0);
+  }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  a.act { display: inline-block; text-decoration: none; }
+  .hiddenchecks > summary { padding: 8px 0; cursor: pointer; }
+  .hiddenchecks .checkhead { padding: 4px 0; }
   .card {
     margin-bottom: 12px;
     border-radius: 8px;
@@ -466,7 +528,7 @@ export const STYLE = `
   }
   .item .label { flex: 1 1 auto; }
   .item .where { color: var(--secondary-text-color, #727272); font-size: 12px; }
-  button.act {
+  button.act, a.act {
     padding: 6px 14px;
     border: 0;
     border-radius: 4px;
@@ -475,7 +537,7 @@ export const STYLE = `
     font: inherit;
     cursor: pointer;
   }
-  button.act.ghost {
+  button.act.ghost, a.act.ghost {
     background: none;
     color: var(--primary-color, #03a9f4);
     border: 1px solid var(--divider-color, #e0e0e0);

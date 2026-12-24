@@ -26,6 +26,7 @@ def test_the_parts_are_found_at_all():
     # than counted: a part that quietly disappears is exactly the kind of
     # loss this list is here to notice.
     assert [path.name for path in PARTS] == [
+        "checkup.js",
         "dialogs.js",
         "render.js",
         "rows.js",

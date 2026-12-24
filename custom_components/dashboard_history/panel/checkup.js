@@ -1,0 +1,139 @@
+/**
+ * The dashboard check: which views undo cannot rely on, and which
+ * dashboards are not recorded at all.
+ *
+ * Pure on purpose, like rows.js - the answer of `checkup` in, markup out.
+ */
+
+const PARTS = new URL(import.meta.url).search;
+const { escape } = await import(`./render.js${PARTS}`);
+
+const hintWord = (count) => (count === 1 ? "hint" : "hints");
+
+/** The hints nobody has hidden: all of them, or those of one dashboard. */
+export const hintCount = (data, key = null) =>
+  (data?.dashboards ?? [])
+    .filter((d) => !d.hidden && (key === null || d.key === key))
+    .reduce((sum, d) => sum + d.hints.length, 0);
+
+/** The way into the overview, above the dashboard list. */
+export const renderCheckupButton = (count, active) =>
+  `<button class="checkbtn" data-checkup="1" aria-current="${Boolean(active)}">
+     <span>Dashboard check</span>${count
+    ? `<span class="hintmark" aria-hidden="true">${count}</span><span class="sr">, ${count} ${hintWord(count)}</span>`
+    : ""}
+   </button>`;
+
+/** The line above a dashboard's history, or nothing. */
+export const renderHintLine = (count) =>
+  count
+    ? `<div class="hintline">
+         <span class="grow">${count} ${hintWord(count)} for this dashboard</span>
+         <button class="act ghost" data-checkup="1">Open the dashboard check</button>
+       </div>`
+    : "";
+
+const SENTENCES = {
+  missing_path: (name) =>
+    `${name} has no URL path. Once views are moved, added or deleted, `
+    + "single changes to this dashboard can no longer be undone.",
+  duplicate_path: (name, path) =>
+    `${name} shares the URL path "${path}" with an earlier view. `
+    + "Single changes to this dashboard cannot be undone.",
+};
+
+const REASONS = {
+  never_saved:
+    "Not recorded: it has never been saved. Its history starts with your first edit.",
+  yaml:
+    "Not recorded: it is kept in a YAML file, which Dashboard History cannot write back.",
+  unsafe_key:
+    "Not recorded: its URL holds characters that cannot be used as a file name.",
+};
+
+// Every button names its dashboard for a screen reader: a page of them
+// would otherwise read as "Hide, Hide, Hide".
+const toggle = (entry, what, hidden) =>
+  `<button class="act ghost" data-${hidden ? "hide" : "show"}="${escape(entry.key)}" data-what="${what}"
+           aria-label="${hidden ? "Hide" : "Show again:"} ${escape(entry.title)}">${hidden ? "Hide" : "Show again"}</button>`;
+
+const renderHint = (dashboard, hint) => {
+  // `view` counts from 0, people count from 1.
+  const number = hint.view + 1;
+  const name = hint.title ? `"${hint.title}" (view ${number})` : `View ${number}`;
+  const where = escape(`view ${number} of ${dashboard.title}`);
+  return `<li>
+      <p>${escape(SENTENCES[hint.rule]?.(name, hint.path) ?? name)}</p>
+      <p class="muted">Suggested path: ${escape(hint.suggestion)}</p>
+      <div class="acts">
+        <button class="act" data-fix="${escape(dashboard.key)}" data-view="${escape(hint.view)}"
+                aria-label="Fix… ${where}">Fix…</button>
+        <a class="act ghost" href="${escape(hint.edit_url)}"
+           aria-label="Open in editor: ${where}">Open in editor</a>
+      </div>
+    </li>`;
+};
+
+const entryCard = (entry, what, body) =>
+  `<div class="card entry-check">
+     <div class="checkhead">
+       <h3>${escape(entry.title)}</h3>
+       ${toggle(entry, what, true)}
+     </div>
+     ${body}
+   </div>`;
+
+/**
+ * The overview. `null` while the first answer is still out.
+ *
+ * `hiddenOpen` because a render replaces the fold, which would otherwise
+ * shut under the hand that just pressed "Show again" in it.
+ */
+export const renderCheckup = (data, hiddenOpen = false) => {
+  const head = (action = "") =>
+    `<div class="checkhead"><h2>Dashboard check</h2>${action}</div>
+     <p class="muted">These settings decide whether single changes can be undone later. Your dashboards work either way.</p>`;
+  if (!data) return `${head()}<p class="empty muted">Checking the dashboards…</p>`;
+  if (!data.checked)
+    return `${head()}<p class="empty muted">The dashboards could not be checked right now.</p>`;
+
+  const total = hintCount(data);
+  const fixAll = total
+    ? `<button class="act" data-fix-all="1">Fix all (${total})</button>`
+    : "";
+  const failed = data.failed.length
+    ? `<p>Could not be read, so not checked: ${escape(data.failed.join(", "))}. The log says why.</p>`
+    : "";
+  // Said only about what was read, and not over hidden hints: a view
+  // without a path is still one, however quiet it has been made.
+  const clean =
+    !data.failed.length && !data.dashboards.some((d) => d.hints.length)
+      ? '<p class="empty muted">Nothing to fix. Every view has a URL path of its own.</p>'
+      : "";
+  const hinted = data.dashboards
+    .filter((d) => !d.hidden && d.hints.length)
+    .map((d) =>
+      entryCard(d, "hints",
+        `<ul class="hintlist">${d.hints.map((h) => renderHint(d, h)).join("")}</ul>`))
+    .join("");
+  const unrecorded = data.unrecorded
+    .filter((u) => !u.hidden)
+    .map((u) =>
+      entryCard(u, "unrecorded",
+        `<p class="muted">${escape(REASONS[u.reason] ?? "Not recorded.")}</p>`))
+    .join("");
+  const hidden = [
+    ...data.dashboards.filter((d) => d.hidden).map((d) => [d, "hints"]),
+    ...data.unrecorded.filter((u) => u.hidden).map((u) => [u, "unrecorded"]),
+  ];
+  const fold = hidden.length
+    ? `<details class="hiddenchecks" data-key="checkup-hidden"${hiddenOpen ? " open" : ""}>
+         <summary>Hidden (${hidden.length})</summary>
+         ${hidden
+      .map(([entry, what]) =>
+        `<div class="checkhead"><span>${escape(entry.title)}${what === "unrecorded" ? ' <span class="muted">(not recorded)</span>' : ""}</span>${toggle(entry, what, false)}</div>`)
+      .join("")}
+       </details>`
+    : "";
+  return head(fixAll) + failed + clean + hinted + unrecorded + fold;
+};

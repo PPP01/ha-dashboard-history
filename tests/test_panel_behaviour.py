@@ -900,7 +900,8 @@ def test_a_refresh_asks_for_both_and_starts_at_the_top(refreshed):
     # Both answers, not just the history: the simple mode is drawn from
     # the version list, and a refresh that renewed only one of them would
     # leave the two modes disagreeing about the same dashboard.
-    assert refreshed["types"] == ["history", "versions"]
+    # The dashboard check is asked beside them and nobody waits for it.
+    assert refreshed["types"] == ["checkup", "history", "versions"]
     # Back to the first page on purpose. A refresh happens because the
     # history grew; stitching a fresh top onto pages fetched before it
     # grew would show a list that never existed.
@@ -5742,7 +5743,7 @@ def test_describing_a_found_row_leaves_the_search_standing(write_keeps_search):
     # And the reload asked again, so the row shows what was just written
     # on it rather than the answer from before.
     assert write_keeps_search["sent"] == [
-        "describe", "dashboards", "history", "versions", "search",
+        "describe", "checkup", "dashboards", "history", "versions", "search",
     ]
     assert write_keeps_search["described"] == ["the winter rework"]
 
@@ -9363,8 +9364,10 @@ el._dashboards = [
 ];
 el._selected = "many";
 const markup = el._renderSide();
-// One entry per button, in the order they are drawn.
-const buttons = markup.split("<button").slice(1).map((part) => {
+// One entry per dashboard button, in the order they are drawn; the
+// dashboard check's own button above them carries no key.
+const buttons = markup.split("<button").slice(1)
+  .filter((part) => part.includes("data-key=")).map((part) => {
   const head = part.slice(0, part.indexOf(">"));
   return {
     key: /data-key="([^"]+)"/.exec(head)[1],
@@ -9921,3 +9924,307 @@ def test_a_loaded_panel_refreshes_when_it_shows_the_lost_notice(reconnect):
 
 def test_any_other_banner_is_left_alone_on_reconnect(reconnect):
     assert reconnect["otherError"] == {"refreshes": 1, "error": "Something else"}
+
+
+# -- the dashboard check ----------------------------------------------------
+
+_CHECKUP_MARKUP = """
+const check = await import(new URL("./panel/checkup.js", %(url)s).href);
+const hint = (view, title, rule, path) => ({
+  rule, view, title, path, suggestion: "home", edit_url: `/a/${view}?edit=1`,
+});
+const data = {
+  checked: true, failed: [],
+  dashboards: [
+    { key: "a", title: "Alpha", hidden: false, hints: [
+      hint(0, "<img src=x onerror=alert(1)>", "missing_path", null),
+      hint(9, "", "duplicate_path", "x"),
+    ] },
+    { key: "b", title: "Beta", hidden: true, hints: [hint(0, "One", "missing_path", null)] },
+  ],
+  unrecorded: [
+    { key: "_default", title: "Overview", reason: "never_saved", hidden: false },
+  ],
+};
+const nothing = { checked: true, failed: [], dashboards: [], unrecorded: [] };
+const reason = (name) => check.renderCheckup({
+  ...nothing,
+  unrecorded: [{ key: "k", title: "Kitchen", reason: name, hidden: false }],
+});
+console.log(JSON.stringify({
+  total: check.hintCount(data),
+  ofHidden: check.hintCount(data, "b"),
+  beforeLoading: check.hintCount(null),
+  overview: check.renderCheckup(data),
+  clean: check.renderCheckup(nothing),
+  partly: check.renderCheckup({ ...nothing, failed: ["Kitchen"] }),
+  unchecked: check.renderCheckup({ ...nothing, checked: false }),
+  onlyHidden: check.renderCheckup({ ...data, dashboards: [data.dashboards[1]], unrecorded: [] }),
+  hiddenWithoutHints: check.renderCheckup({
+    ...nothing,
+    dashboards: [{ key: "fixed-elsewhere", title: "Fixed", hidden: true, hints: [] }],
+    unrecorded: [{ key: "y", title: "Yaml", reason: "yaml", hidden: true }],
+  }),
+  noLine: check.renderHintLine(0),
+  oneHint: check.renderHintLine(1),
+  twoHints: check.renderHintLine(2),
+  neverSaved: reason("never_saved"),
+  yaml: reason("yaml"),
+  unsafeKey: reason("unsafe_key"),
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_markup(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_markup", _CHECKUP_MARKUP)
+
+
+def test_the_check_counts_only_what_is_not_hidden(checkup_markup):
+    assert checkup_markup["total"] == 2
+    assert checkup_markup["ofHidden"] == 0
+    assert checkup_markup["beforeLoading"] == 0
+
+
+def test_the_overview_offers_a_fix_a_link_and_a_way_to_hide(checkup_markup):
+    html = checkup_markup["overview"]
+    assert 'data-fix="a" data-view="0"' in html
+    assert 'href="/a/0?edit=1"' in html
+    assert 'data-hide="a" data-what="hints"' in html
+    assert 'data-hide="_default" data-what="unrecorded"' in html
+    assert 'data-show="b" data-what="hints"' in html
+    assert "Fix all (2)" in html
+
+
+def test_the_overview_counts_views_from_one(checkup_markup):
+    assert "view 1" in checkup_markup["overview"]
+
+
+def test_the_overview_says_what_is_wrong_and_what_is_suggested(checkup_markup):
+    html = checkup_markup["overview"]
+    assert "(view 1) has no URL path." in html
+    assert (
+        "&quot;View 10&quot;" not in html
+        and "View 10 shares the URL path &quot;x&quot; with an earlier view." in html
+    )
+    assert "Suggested path: home" in html
+
+
+def test_a_title_is_text_and_never_markup(checkup_markup):
+    # The title of the first view is `<img src=x onerror=alert(1)>`.
+    assert "<img" not in checkup_markup["overview"]
+
+
+def test_nothing_to_do_is_said_and_offers_no_button(checkup_markup):
+    assert "data-fix-all" not in checkup_markup["clean"]
+    assert "Nothing to fix" in checkup_markup["clean"]
+
+
+def test_all_clear_is_never_said_about_what_was_not_read(checkup_markup):
+    # `partly`: no hints, but `failed: ["Kitchen"]`. `unchecked`: `checked: false`.
+    for name in ("partly", "unchecked"):
+        assert "Nothing to fix" not in checkup_markup[name]
+    assert "Kitchen" in checkup_markup["partly"]
+
+
+def test_all_clear_is_not_said_over_hidden_hints(checkup_markup):
+    # "Every view has a URL path of its own" would simply be untrue.
+    assert "Nothing to fix" not in checkup_markup["onlyHidden"]
+
+
+def test_a_hidden_dashboard_without_hints_can_still_be_shown_again(checkup_markup):
+    assert 'data-show="fixed-elsewhere"' in checkup_markup["hiddenWithoutHints"]
+    assert 'data-show="y" data-what="unrecorded"' in checkup_markup["hiddenWithoutHints"]
+
+
+def test_the_line_above_the_history_only_stands_where_there_is_something(checkup_markup):
+    assert checkup_markup["noLine"] == ""
+    assert "1 hint for" in checkup_markup["oneHint"]
+    assert "2 hints for" in checkup_markup["twoHints"]
+
+
+def test_a_dashboard_never_saved_says_when_its_history_starts(checkup_markup):
+    assert "it has never been saved" in checkup_markup["neverSaved"]
+
+
+def test_a_yaml_dashboard_says_why_it_is_not_recorded(checkup_markup):
+    assert "it is kept in a YAML file" in checkup_markup["yaml"]
+
+
+def test_an_unsafe_url_says_why_it_is_not_recorded(checkup_markup):
+    assert "cannot be used as a file name" in checkup_markup["unsafeKey"]
+
+
+_CHECKUP_BEHAVIOUR = """
+const hints = (key, n) => ({
+  checked: true, failed: [], unrecorded: [],
+  dashboards: [{ key, title: key, hidden: false, hints: Array.from({ length: n }, (_, view) => ({
+    rule: "missing_path", view, title: "Home", path: null, suggestion: "home",
+    edit_url: `/${key}/${view}?edit=1`,
+  })) }],
+});
+const panel = () => {
+  const el = new Panel();
+  el._render = () => {};
+  el._loadSidebar = async () => {};
+  const calls = [];
+  el._call = (type, extra) =>
+    new Promise((resolve, reject) => calls.push({ type, extra, resolve, reject }));
+  const asked = (type) => calls.filter((c) => c.type === type);
+  return { el, calls, asked };
+};
+
+// 1. The check fails while the list loads.
+const failed = panel();
+const loading = failed.el._loadDashboards();
+failed.asked("checkup")[0].reject(new Error("nope"));
+failed.asked("dashboards")[0].resolve({ dashboards: [{ key: "a", exists: true }] });
+await settle();
+failed.asked("history")[0].resolve({ changes: [] });
+failed.asked("versions")[0].resolve({ versions: [] });
+await loading;
+const afterFailure = {
+  dashboards: failed.el._dashboards.length,
+  error: failed.el._error,
+  checkup: failed.el._checkup,
+};
+
+// 2. Opening asks again, even with an answer at hand.
+const again = panel();
+again.el._checkup = hints("a", 1);
+again.el._dashboards = [];
+again.el._openCheckup();
+const opened = {
+  view: again.el._view, pane: again.el._pane, asked: again.asked("checkup").length,
+  title: again.el._selectedTitle(),
+};
+again.asked("checkup")[0].reject(new Error("down"));
+await settle();
+const openFailed = again.el._error;
+
+// 3. The button is there without a single recorded dashboard.
+const emptySide = again.el._renderSide();
+
+// 4. A late answer after another dashboard was picked.
+const late = panel();
+late.el._dashboards = [{ key: "a", title: "Alpha", exists: true }];
+late.el._openCheckup();
+late.el._pick("a");
+late.asked("checkup")[0].resolve(hints("a", 2));
+await settle();
+const lateAnswer = { view: late.el._view, count: late.el._checkup?.dashboards[0].hints.length };
+
+// 5. Picking the row already selected leaves the overview too.
+late.el._openCheckup();
+late.el._pick("a");
+const sameRow = late.el._view;
+
+// 6. The mark in the list and the line above the history.
+const marked = late.el._renderSide();
+const simple = late.el._renderMain();
+late.el._mode = "advanced";
+const advanced = late.el._renderMain();
+late.el._view = "checkup";
+const overview = late.el._renderMain();
+
+// 7. Hiding takes over the answer of the server.
+const hide = panel();
+hide.el._checkup = hints("a", 2);
+hide.el._view = "checkup";
+const hiding = hide.el._hideHints("a", "hints", true);
+const fresh = hints("a", 0);
+hide.asked("hide_hints")[0].resolve(fresh);
+await hiding;
+const hidden = {
+  sent: hide.asked("hide_hints")[0].extra,
+  taken: hide.el._checkup === fresh,
+  checks: hide.asked("checkup").length,
+};
+
+// 8. An older check must not overwrite what hiding brought back.
+const race = panel();
+race.el._view = "checkup";
+race.el._loadCheckup();
+const second = race.el._hideHints("a", "hints", true);
+race.asked("hide_hints")[0].resolve(hints("a", 0));
+await second;
+race.asked("checkup")[0].resolve(hints("a", 2));
+await settle();
+const afterRace = race.el._checkup.dashboards[0].hints.length;
+
+// 9. One column, no dashboard chosen: the overview is still on screen.
+const narrow = new Panel();
+narrow.shadowRoot = node();
+narrow._loadSidebar = async () => {};
+narrow._call = () => new Promise(() => {});
+narrow._dashboards = [];
+narrow._openCheckup();
+const bare = {
+  pane: narrow.getAttribute("data-pane"),
+  html: narrow.shadowRoot.innerHTML,
+};
+
+console.log(JSON.stringify({
+  afterFailure, opened, openFailed, emptySide, lateAnswer, sameRow,
+  marked, simple, advanced, overview, hidden, afterRace, bare,
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_behaviour(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_behaviour", _CHECKUP_BEHAVIOUR)
+
+
+def test_a_failed_check_does_not_cost_the_dashboard_list(checkup_behaviour):
+    assert checkup_behaviour["afterFailure"] == {
+        "dashboards": 1, "error": None, "checkup": None,
+    }
+
+
+def test_opening_the_overview_always_asks_again(checkup_behaviour):
+    assert checkup_behaviour["opened"] == {
+        "view": "checkup", "pane": "detail", "asked": 1, "title": "Dashboard check",
+    }
+    # And there a failure is shown: somebody asked.
+    assert checkup_behaviour["openFailed"] == "down"
+
+
+def test_the_check_is_reachable_without_any_recorded_dashboard(checkup_behaviour):
+    assert "data-checkup" in checkup_behaviour["emptySide"]
+    assert "Nothing recorded yet." in checkup_behaviour["emptySide"]
+
+
+def test_a_late_answer_does_not_bring_the_overview_back(checkup_behaviour):
+    assert checkup_behaviour["lateAnswer"] == {"view": "history", "count": 2}
+
+
+def test_picking_a_dashboard_leaves_the_overview(checkup_behaviour):
+    assert checkup_behaviour["sameRow"] == "history"
+
+
+def test_a_dashboard_with_hints_is_marked_and_says_so_in_both_modes(checkup_behaviour):
+    assert "2 hints in the dashboard check" in checkup_behaviour["marked"]
+    for mode in ("simple", "advanced"):
+        assert "2 hints for this dashboard" in checkup_behaviour[mode]
+    assert 'data-fix="a"' in checkup_behaviour["overview"]
+    assert "2 hints for this dashboard" not in checkup_behaviour["overview"]
+
+
+def test_hiding_takes_over_the_fresh_answer(checkup_behaviour):
+    assert checkup_behaviour["hidden"] == {
+        "sent": {"dashboard": "a", "what": "hints", "hidden": True},
+        "taken": True,
+        "checks": 0,
+    }
+
+
+def test_an_older_check_does_not_undo_what_hiding_answered(checkup_behaviour):
+    assert checkup_behaviour["afterRace"] == 0
+
+
+def test_the_overview_is_on_screen_with_one_column_and_no_dashboard(checkup_behaviour):
+    bare = checkup_behaviour["bare"]
+    assert bare["pane"] == "detail"
+    assert 'data-back="1"' in bare["html"]
+    assert 'class="find"' not in bare["html"]
