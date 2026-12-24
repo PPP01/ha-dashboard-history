@@ -192,6 +192,16 @@ export const DIALOGS = `
       <button class="act" value="remove">Remove version</button>
     </div>
   </dialog>
+  <dialog class="fix" aria-labelledby="fix-heading">
+    <h2 id="fix-heading">Add URL paths</h2>
+    <div class="body" data-fix-body></div>
+    <p class="fixerror" role="alert" data-fix-failed></p>
+    <div class="actions">
+      <span class="note muted" role="status" style="margin-right:auto"></span>
+      <button class="act ghost" value="cancel">Cancel</button>
+      <button class="act" value="apply">Save</button>
+    </div>
+  </dialog>
   <dialog class="compare">
     <h2>Compare two states</h2>
     <div class="body" data-compare-body></div>

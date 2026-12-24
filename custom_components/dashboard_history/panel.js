@@ -76,6 +76,7 @@ let DIALOGS;
 let renderSimple, steps, spanOf;
 let splitBySidebar, defaultPanelPath, arrangementFrom;
 let hintCount, renderCheckupButton, renderHintLine, renderCheckup;
+let renderFixPreview, renderFixResult;
 
 const partsReady = Promise.all([
   import(`./panel/style.js${PARTS}`),
@@ -94,6 +95,7 @@ const partsReady = Promise.all([
   ({ renderSimple, steps, spanOf } = simple);
   ({ splitBySidebar, defaultPanelPath, arrangementFrom } = sidebar);
   ({ hintCount, renderCheckupButton, renderHintLine, renderCheckup } = checkup);
+  ({ renderFixPreview, renderFixResult } = checkup);
 });
 
 // Where the chosen mode is remembered. In the browser and not in the
@@ -216,6 +218,8 @@ class DashboardHistoryPanel extends HTMLElement {
     this._moreFound = false;
     this._searching = false;
     this._typing = null;
+    // The same for a path being typed in the fix dialog.
+    this._fixTimer = null;
     // Whether the search box holds the caret, and where in the word it
     // sits. A render builds a new box, so both have to live outside it -
     // see the end of `_render`, which puts the caret back only where it
@@ -860,6 +864,8 @@ class DashboardHistoryPanel extends HTMLElement {
     // the same reason `7d37e9c` cancels a mark in flight on unload.
     clearTimeout(this._typing);
     this._typing = null;
+    clearTimeout(this._fixTimer);
+    this._fixTimer = null;
     // And the mode switch's 180 ms, for the same reason: it ends on
     // `_setMode`, which puts a standing search again.
     clearTimeout(this._modeSlide);
@@ -1490,6 +1496,191 @@ class DashboardHistoryPanel extends HTMLElement {
     // counting as unhandled before it gets there.
     request.catch(() => {});
     return this._guard(() => request, () => this._view === "checkup");
+  }
+
+  /** Fix the one view whose button was pressed, with its suggestion. */
+  _fixView(key, view) {
+    const hint = this._checkup?.dashboards
+      .find((d) => d.key === key)?.hints.find((h) => h.view === view);
+    if (!hint) return;
+    return this._openFix([
+      { dashboard: key, views: [{ view, path: hint.suggestion }] },
+    ]);
+  }
+
+  /**
+   * Preview new URL paths, let somebody change them, and save.
+   *
+   * `wanted` is null for every hint that is not hidden, otherwise a list
+   * of `{dashboard, views: [{view, path}]}`.
+   */
+  async _openFix(wanted) {
+    const mine = this._claim("write");
+    // Going back to the dashboard already selected claims nothing.
+    const stillHere = () => mine() && this._view === "checkup";
+    const first = await this._guard(
+      () => this._call("fix_paths", { fixes: wanted, confirm: false }),
+      stillHere,
+    );
+    if (!stillHere() || !first) return;
+    if (first.error) {
+      this._showError(first.error);
+      return;
+    }
+    const dialog = this.shadowRoot.querySelector("dialog.fix");
+    const preview = this._runFixDialog(dialog, first);
+    dialog.returnValue = "";
+    dialog.showModal();
+    // Chrome would put the focus on the scrolling body around the fields.
+    dialog.querySelector("[data-fix-body] input")?.focus();
+    const answer = await this._answerFrom(dialog);
+    const fixes = preview.close();
+    if (answer !== "apply" || !fixes.length) return;
+    await this._writeFixes(fixes);
+  }
+
+  /**
+   * Keep the open fix dialog in step with what is typed and ticked.
+   *
+   * `shown` is the answer on the screen, or null from the first keystroke
+   * until the matching one is there. Saving is possible only while it is
+   * set, and sends nothing but what stands in it. `close` ends the
+   * previews and answers with that.
+   */
+  _runFixDialog(dialog, first) {
+    const rows = first.dashboards.map(({ key, views }) => ({
+      key,
+      views: views.map(({ view, chosen }) => ({ view, path: chosen, on: true })),
+    }));
+    const body = dialog.querySelector("[data-fix-body]");
+    const apply = dialog.querySelector('.actions button[value="apply"]');
+    const note = dialog.querySelector(".note");
+    let shown = first;
+    // Raised with every edit, so that an answer to an older state of the
+    // fields is recognised however late it comes.
+    let latest = 0;
+
+    const chosen = () =>
+      rows
+        .map(({ key, views }) => ({
+          dashboard: key,
+          views: views.filter((v) => v.on).map(({ view, path }) => ({ view, path })),
+        }))
+        .filter((fix) => fix.views.length);
+    const confirmable = () =>
+      (shown?.dashboards ?? [])
+        .filter((d) => d.stamp && !d.error)
+        .map(({ key, views, stamp }) => ({
+          dashboard: key,
+          views: views.map((v) => ({ view: v.view, path: v.chosen })),
+          stamp,
+        }));
+    // Written only where it differs: these are live regions, and an
+    // unchanged reason would be read out again with every preview.
+    const say = (element, text) => {
+      if (element.textContent !== text) element.textContent = text;
+    };
+    const paintResult = (index, entry) => {
+      say(dialog.querySelector(`[data-fix-error="${index}"]`), entry?.error ?? "");
+      const result = dialog.querySelector(`[data-fix-result="${index}"]`);
+      const open = result.querySelector("details.raw")?.open;
+      result.innerHTML = renderFixResult(entry);
+      const details = result.querySelector("details.raw");
+      if (open && details) details.open = true;
+    };
+    const paintAnswer = (answer) => {
+      shown = answer.error ? null : answer;
+      say(dialog.querySelector("[data-fix-failed]"), answer.error ?? "");
+      rows.forEach(({ key }, index) =>
+        paintResult(index, shown?.dashboards.find((d) => d.key === key)));
+      apply.disabled = !confirmable().length;
+      say(note, apply.disabled ? "" : "Preview updated.");
+    };
+    const ask = async () => {
+      const asked = latest;
+      let answer;
+      try {
+        answer = await this._call("fix_paths", { fixes: chosen(), confirm: false });
+      } catch (err) {
+        // Not through `_guard`: its banner is behind the dialog.
+        answer = { error: describeError(err) };
+      }
+      if (asked === latest) paintAnswer(answer);
+    };
+
+    body.innerHTML = renderFixPreview(
+      first,
+      rows.reduce((sum, row) => sum + row.views.length, 0) > 1,
+    );
+    say(dialog.querySelector("[data-fix-failed]"), "");
+    say(note, "");
+    apply.disabled = !confirmable().length;
+    body.addEventListener("input", ({ target }) => {
+      const index = Number(target.dataset.dash);
+      const row = rows[index];
+      const view = row.views.find((v) => v.view === Number(target.dataset.number));
+      if (target.type === "checkbox") {
+        view.on = target.checked;
+        body.querySelector(`#fix-${index}-${view.view}`).disabled = !view.on;
+      } else {
+        view.path = target.value;
+      }
+      latest += 1;
+      shown = null;
+      apply.disabled = true;
+      clearTimeout(this._fixTimer);
+      if (!row.views.some((v) => v.on)) paintResult(index, null);
+      if (!chosen().length) {
+        say(dialog.querySelector("[data-fix-failed]"), "");
+        say(note, "Select at least one view.");
+        return;
+      }
+      say(note, "Updating the preview…");
+      this._fixTimer = setTimeout(ask, 400);
+    });
+
+    return {
+      close: () => {
+        clearTimeout(this._fixTimer);
+        this._fixTimer = null;
+        latest += 1;
+        return confirmable();
+      },
+    };
+  }
+
+  /** Save what the fix dialog showed, and say what could not be saved. */
+  async _writeFixes(fixes) {
+    const stillHere = () => this._view === "checkup";
+    // Armed before the write, as in `_confirm`.
+    const recorded = this._recorded();
+    const armed = this._awaiting;
+    const result = await this._guard(async () => {
+      const answer = await this._call("fix_paths", { fixes, confirm: true });
+      if (answer.applied) await recorded;
+      return answer;
+    }, stillHere);
+    // Nothing written, nothing announced: a wait left standing would
+    // swallow the next save made somewhere else.
+    if (!result?.applied && this._awaiting === armed) {
+      this._awaiting = null;
+      armed?.();
+    }
+    const threw = result ? "" : this._error;
+    const failed = (result?.dashboards ?? [])
+      .filter((d) => d.error)
+      .map((d) => `${d.title}: ${d.error}`);
+    const said = failed.length
+      ? `Not saved — ${failed.join("; ")}`
+      : result?.error || "";
+    const stale = await this._reloadAfterWrite(
+      result?.applied ? "the URL paths were saved" : "nothing was saved",
+    );
+    // Over the overview only, for the reason given at `_sayAbout`. After
+    // a call that threw, `stale` could claim something nobody knows.
+    if (stillHere())
+      this._error = threw || [said, stale].filter(Boolean).join("; ") || null;
+    this._render();
   }
 
   /**
@@ -4527,6 +4718,9 @@ class DashboardHistoryPanel extends HTMLElement {
       this._hideHints(element.dataset.hide, element.dataset.what, true));
     onClick("[data-show]", (element) =>
       this._hideHints(element.dataset.show, element.dataset.what, false));
+    onClick("[data-fix]", (element) =>
+      this._fixView(element.dataset.fix, Number(element.dataset.view)));
+    onClick("[data-fix-all]", () => this._openFix(null));
     onClick("[data-forget]", () => this._forget());
     onClick("[data-older]", () => this._loadOlder());
     onClick("[data-wider]", () => this._searchWider());

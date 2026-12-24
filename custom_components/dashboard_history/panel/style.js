@@ -504,6 +504,34 @@ export const STYLE = `
   }
   .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
   a.act { display: inline-block; text-decoration: none; }
+  .fixdash { margin-bottom: 20px; overflow-wrap: anywhere; }
+  .fixdash h3 { margin: 0; font-size: 15px; }
+  .fixrow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 10px;
+    margin-top: 10px;
+  }
+  .fixrow:has(input[type="checkbox"]) { grid-template-columns: auto minmax(0, 1fr); }
+  .fixrow input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--primary-color, #03a9f4);
+  }
+  .fixrow input.text { grid-column: -2 / -1; }
+  .fixrow input.text:disabled { opacity: .5; }
+  .fixwarn {
+    margin: 12px 0 0;
+    padding-left: 12px;
+    border-left: 3px solid var(--accent-color, #ff9800);
+  }
+  /* Always in the page, even while empty: a screen reader announces only
+     what changes in a region it already knows. */
+  .fixerror { margin: 0; color: var(--error-color, #db4437); overflow-wrap: anywhere; }
+  .fixerror:not(:empty) { margin-top: 10px; }
+  dialog.fix > .fixerror { padding: 0 16px; }
   .hiddenchecks > summary { padding: 8px 0; cursor: pointer; }
   .hiddenchecks .checkhead { padding: 4px 0; }
   .card {

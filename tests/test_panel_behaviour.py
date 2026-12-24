@@ -10438,3 +10438,468 @@ def test_a_background_check_repaints_the_open_overview_at_once(checkup_paints):
 
 def test_hiding_never_paints_an_all_clear_before_its_answer(checkup_paints):
     _only_checking(checkup_paints["hiding"])
+
+
+# -- the dialog that fixes view paths ---------------------------------------
+
+_FIX_MARKUP = """
+const check = await import(new URL("./panel/checkup.js", %(url)s).href);
+const view = (number, title, chosen) => ({
+  rule: "missing_path", view: number, title, path: null, suggestion: chosen,
+  edit_url: `/k/${number}?edit=1`, chosen,
+});
+const entry = (key, more = {}) => ({
+  key, title: key, stamp: `${key}-1`, costs_undo: false,
+  views: [view(0, "Home", "home")], diff: `-old\\n+path: ${key}`, error: null, ...more,
+});
+const previewed = (...dashboards) => ({ applied: false, dashboards });
+const nasty = '"><img src=x onerror=alert(1)>';
+console.log(JSON.stringify({
+  mixed: check.renderFixPreview(previewed(
+    entry("a", { costs_undo: true }), entry("b"), entry("c", { costs_undo: true }),
+  ), true),
+  one: check.renderFixPreview(previewed(entry("a", { title: "Alpha" })), false),
+  broken: check.renderFixPreview(previewed(
+    entry("good"),
+    entry("bad", { stamp: null, diff: "", error: "A URL path must not be a number." }),
+  ), true),
+  unknown: check.renderFixPreview(previewed(
+    entry("gone", { stamp: null, diff: "", views: [], error: "no such dashboard" }),
+  ), false),
+  nasty: check.renderFixPreview(previewed(
+    entry(nasty, { views: [view(0, nasty, nasty)], diff: `+${nasty}` }),
+    entry("bad", { stamp: null, diff: "", error: nasty }),
+  ), true),
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def fix_markup(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "fix_markup", _FIX_MARKUP)
+
+
+def test_the_warning_stands_only_where_undo_is_lost(fix_markup):
+    warning = "can then no longer be undone"
+    assert fix_markup["mixed"].count(warning) == 2
+    assert fix_markup["one"].count(warning) == 0
+
+
+def test_an_error_of_one_dashboard_is_shown_beside_it(fix_markup):
+    html = fix_markup["broken"]
+    good, bad = html.split("<h3>bad</h3>")
+    assert "must not be a number" in bad
+    assert "must not be a number" not in good
+    # The reason alone: an empty diff would claim there is no difference.
+    assert "path: good" in good
+    assert "Technical details" not in bad
+    assert "No difference" not in html
+    assert "no such dashboard" in fix_markup["unknown"]
+
+
+def test_the_fix_preview_escapes_titles(fix_markup):
+    # Title, view title, path, diff and error are all `"><img ...>`.
+    assert "<img" not in fix_markup["nasty"]
+    assert "&quot;&gt;&lt;img" in fix_markup["nasty"]
+
+
+def test_the_fix_fields_are_named_for_a_screen_reader(fix_markup):
+    # Several views: a tick before each, also for a dashboard with one.
+    assert fix_markup["mixed"].count('type="checkbox" checked') == 3
+    assert 'aria-label="Fix view 1 of a"' in fix_markup["mixed"]
+    assert 'type="checkbox"' not in fix_markup["one"]
+    assert 'aria-label="URL path for &quot;Home&quot; (view 1) of Alpha"' in fix_markup["one"]
+    assert 'value="home"' in fix_markup["one"]
+    assert 'role="alert"' in fix_markup["one"]
+
+
+def test_the_fix_preview_warns_about_older_states(fix_markup):
+    assert fix_markup["mixed"].count("Putting it back would add a second copy.") == 1
+
+
+# The real `_render` runs throughout, against the stand-in shadow root:
+# a render that reached an open dialog would show here. The timers of the
+# panel are held and fired by hand, so nothing waits for real time and a
+# timer left behind can be counted.
+_FIX_DIALOG = """
+const timers = new Map();
+let nextTimer = 1000000;
+const realSet = globalThis.setTimeout;
+const realClear = globalThis.clearTimeout;
+globalThis.setTimeout = (run, ms, ...rest) => {
+  if (!ms) return realSet(run, ms, ...rest);
+  timers.set(++nextTimer, { run, ms });
+  return nextTimer;
+};
+globalThis.clearTimeout = (id) => { if (!timers.delete(id)) realClear(id); };
+const waiting = (ms) => [...timers.values()].filter((t) => t.ms === ms).length;
+const fire = async (ms) => {
+  for (const [id, t] of [...timers]) if (t.ms === ms) { timers.delete(id); t.run(); }
+  await settle();
+};
+
+const hint = (view, suggestion) => ({
+  rule: "missing_path", view, title: "Home", path: null, suggestion,
+  edit_url: `/k/${view}?edit=1`,
+});
+const checkup = () => ({ checked: true, failed: [], unrecorded: [], dashboards: [
+  { key: "a", title: "Alpha", hidden: false, hints: [hint(0, "home"), hint(2, "home-2")] },
+  { key: "b", title: "Beta", hidden: false, hints: [hint(1, "home")] },
+] });
+// What the server answers to a list of fixes; `mark` goes into the stamps
+// and diffs, so that an answer can be recognised on the screen.
+const preview = (fixes, mark, errors = {}) => ({ applied: false, dashboards: fixes.map((f) => ({
+  key: f.dashboard, title: f.dashboard === "a" ? "Alpha" : "Beta",
+  stamp: errors[f.dashboard] ? null : `${f.dashboard}-${mark}`,
+  costs_undo: !errors[f.dashboard],
+  views: f.views.map((v) => ({ ...hint(v.view, "home"), chosen: v.path })),
+  diff: errors[f.dashboard] ? "" : `+${f.dashboard} ${mark}`,
+  error: errors[f.dashboard] ?? null,
+})) });
+const all = () => [
+  { dashboard: "a", views: [{ view: 0, path: "home" }, { view: 2, path: "home-2" }] },
+  { dashboard: "b", views: [{ view: 1, path: "home" }] },
+];
+
+const panel = () => {
+  timers.clear();
+  const el = new Panel();
+  el.shadowRoot = node();
+  el._dashboards = [];
+  el._checkup = checkup();
+  el._view = "checkup";
+  const calls = [];
+  el._call = (type, extra) => {
+    if (type !== "fix_paths")
+      return Promise.resolve(type === "checkup" ? checkup() : { dashboards: [] });
+    return new Promise((resolve, reject) => calls.push({ ...extra, resolve, reject }));
+  };
+  el._loadSidebar = async () => {};
+  const dialog = el.shadowRoot.querySelector("dialog.fix");
+  const body = dialog.querySelector("[data-fix-body]");
+  const result = (index) => dialog.querySelector(`[data-fix-result="${index}"]`).innerHTML;
+  const reason = (index) => dialog.querySelector(`[data-fix-error="${index}"]`).textContent;
+  const failed = () => dialog.querySelector("[data-fix-failed]").textContent;
+  const locked = () => dialog.querySelector('.actions button[value="apply"]').disabled;
+  const type = (dash, view, value) => body._on.input({ target: {
+    type: "text", value, dataset: { dash: String(dash), number: String(view) } } });
+  const tick = (dash, view, checked) => body._on.input({ target: {
+    type: "checkbox", checked, dataset: { dash: String(dash), number: String(view) } } });
+  return { el, calls, dialog, body, result, reason, failed, locked, type, tick };
+};
+// "Fix all", answered with everything there is.
+const opened = async (errors) => {
+  const p = panel();
+  p.el._render();
+  p.el.shadowRoot.querySelector("[data-fix-all]")._on.click({});
+  p.calls[0].resolve(preview(all(), 1, errors));
+  await settle();
+  return p;
+};
+
+// 1. One view, through its button; then saved as it stands.
+const single = panel();
+single.el._render();
+const fixButton = single.el.shadowRoot.querySelector("[data-fix]");
+fixButton.dataset = { fix: "a", view: "2" };
+fixButton._on.click({});
+const singleAsked = { fixes: single.calls[0].fixes, confirm: single.calls[0].confirm };
+single.calls[0].resolve(preview(single.calls[0].fixes, 1));
+await settle();
+const one = {
+  asked: singleAsked, open: single.dialog.open, locked: single.locked(),
+  ticks: single.body.innerHTML.includes("checkbox"),
+};
+
+// 2. All of them; one path is edited, and the edited preview confirmed.
+const edit = await opened();
+const askedForAll = edit.calls[0].fixes;
+const markup = edit.body.innerHTML;
+edit.type(0, 0, "start");
+const typed = { locked: edit.locked(), sent: edit.calls.length };
+edit.type(0, 0, "start-2");
+const oneTimer = waiting(400);
+await fire(400);
+const asked = { fixes: edit.calls[1].fixes, confirm: edit.calls[1].confirm, locked: edit.locked() };
+edit.calls[1].resolve(preview(edit.calls[1].fixes, 2));
+await settle();
+const answered = {
+  locked: edit.locked(), result: edit.result(0), fieldsKept: edit.body.innerHTML === markup,
+};
+edit.dialog.close("apply");
+await settle();
+const confirmed = { fixes: edit.calls[2].fixes, confirm: edit.calls[2].confirm };
+
+// 3. The older answer arrives last, and an old one during a new edit.
+const race = await opened();
+race.type(1, 1, "old");
+await fire(400);
+race.type(1, 1, "new");
+race.calls[1].resolve(preview(race.calls[1].fixes, "OLD"));
+await settle();
+const duringEdit = { locked: race.locked(), old: race.result(1).includes("OLD") };
+await fire(400);
+race.type(1, 1, "newest");
+await fire(400);
+race.calls[3].resolve(preview(race.calls[3].fixes, "NEW"));
+await settle();
+race.calls[2].resolve(preview(race.calls[2].fixes, "OLD"));
+await settle();
+const lateAnswer = { locked: race.locked(), result: race.result(1) };
+race.dialog.close("apply");
+await settle();
+const afterLate = race.calls[4].fixes[1];
+
+// 4. The new preview fails: thrown, then refused as a whole.
+const fail = await opened();
+fail.type(0, 0, "x");
+await fire(400);
+fail.calls[1].reject(new Error("no answer"));
+await settle();
+const thrown = {
+  open: fail.dialog.open, locked: fail.locked(), said: fail.failed(),
+  banner: fail.el._error, result: fail.result(0),
+};
+fail.type(0, 0, "y");
+await fire(400);
+fail.calls[2].resolve({ applied: false, error: "refused" });
+await settle();
+const refused = { locked: fail.locked(), said: fail.failed() };
+fail.type(0, 0, "z");
+await fire(400);
+fail.calls[3].resolve(preview(fail.calls[3].fixes, 4));
+await settle();
+const recovered = { locked: fail.locked(), said: fail.failed() };
+
+// 5. One dashboard has an error, then all have.
+const partly = await opened({ a: "bad path" });
+const oneError = { locked: partly.locked() };
+partly.type(1, 1, "9");
+await fire(400);
+partly.calls[1].resolve(preview(partly.calls[1].fixes, 2, { a: "bad path", b: "a number" }));
+await settle();
+const allErrors = {
+  locked: partly.locked(), reasons: [partly.reason(0), partly.reason(1)], result: partly.result(1),
+};
+partly.type(1, 1, "home");
+await fire(400);
+partly.calls[2].resolve(preview(partly.calls[2].fixes, 3, { a: "bad path" }));
+await settle();
+partly.dialog.close("apply");
+await settle();
+const onlyGood = partly.calls[3].fixes;
+
+// 6. A whole dashboard is unticked; then everything is.
+const untick = await opened({ a: "bad path" });
+untick.tick(0, 0, false);
+untick.tick(0, 2, false);
+const cleared = { locked: untick.locked(), reason: untick.reason(0), result: untick.result(0) };
+await fire(400);
+const askedWithout = untick.calls[1].fixes;
+untick.calls[1].resolve(preview(untick.calls[1].fixes, 2));
+await settle();
+const without = { locked: untick.locked(), result: untick.result(0) };
+untick.tick(1, 1, false);
+await fire(400);
+const nothing = { locked: untick.locked(), calls: untick.calls.length, result: untick.result(1) };
+untick.tick(1, 1, true);
+await fire(400);
+untick.calls[2].resolve(preview(untick.calls[2].fixes, 3));
+await settle();
+untick.dialog.close("apply");
+await settle();
+const confirmedWithout = untick.calls[3].fixes;
+
+// 7. The recorder is quicker than the answer.
+const quick = await opened();
+quick.dialog.close("apply");
+await settle();
+quick.el._onRecorded({ data: { dashboards: ["a"] } });
+quick.calls[1].resolve({ applied: true, dashboards: [
+  { key: "a", title: "Alpha", applied: true, error: null },
+  { key: "b", title: "Beta", applied: true, error: null },
+] });
+await settle();
+const early = { busy: quick.el._busy, error: quick.el._error, timers: waiting(3000) };
+
+// 8. Cancelled with the preview's timer running, and with it in flight.
+const cancel = await opened();
+cancel.type(0, 0, "x");
+cancel.dialog.close("cancel");
+await settle();
+const timersAfterCancel = waiting(400);
+await fire(400);
+const cancelled = { calls: cancel.calls.length, timers: timersAfterCancel };
+const leave = await opened();
+leave.type(0, 0, "x");
+leave.el.disconnectedCallback();
+const left = waiting(400);
+const escaped = await opened();
+escaped.dialog.close();
+await settle();
+const afterEscape = escaped.calls.length;
+
+// 9. Partly failed, and refused as a whole.
+const partial = await opened();
+partial.dialog.close("apply");
+await settle();
+partial.calls[1].resolve({ applied: true, dashboards: [
+  { key: "a", title: "Alpha", applied: true, error: null },
+  { key: "b", title: "Beta", applied: false, error: "it was changed" },
+] });
+await settle();
+const waited = partial.el._busy;
+partial.el._onRecorded({ data: { dashboards: ["a"] } });
+await settle();
+const partialError = partial.el._error;
+const none = await opened();
+none.dialog.close("apply");
+await settle();
+none.calls[1].resolve({ applied: false, error: "Beta: it was changed", dashboards: [
+  { key: "b", title: "Beta", applied: false, error: "it was changed" },
+] });
+await settle();
+const noneError = {
+  error: none.el._error, busy: none.el._busy, timers: waiting(3000),
+  stillWaiting: Boolean(none.el._awaiting),
+};
+const dead = await opened();
+dead.dialog.close("apply");
+await settle();
+dead.calls[1].reject(new Error("went away"));
+await settle();
+const writeThrew = { error: dead.el._error, busy: dead.el._busy, timers: waiting(3000) };
+
+// 10. Refused before any dialog, and a dashboard picked meanwhile.
+const early2 = panel();
+early2.el._openFix(null);
+early2.calls[0].resolve({ applied: false, error: "nothing left" });
+await settle();
+const refusedFirst = { open: early2.dialog.open, error: early2.el._error };
+const moved = panel();
+moved.el._selected = "a";
+moved.el._openFix(null);
+moved.el._pick("a");
+moved.calls[0].resolve(preview(all(), 1));
+await settle();
+const movedOn = moved.dialog.open;
+
+console.log(JSON.stringify({
+  one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
+  duringEdit, lateAnswer, afterLate, thrown, refused, recovered,
+  oneError, allErrors, onlyGood, cleared, askedWithout, without, nothing,
+  confirmedWithout, early, cancelled, left, afterEscape, waited, partialError,
+  noneError, writeThrew, refusedFirst, movedOn,
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def fix_dialog(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "fix_dialog", _FIX_DIALOG)
+
+
+def test_fixing_one_view_asks_for_its_suggestion(fix_dialog):
+    assert fix_dialog["one"] == {
+        "asked": {
+            "fixes": [{"dashboard": "a", "views": [{"view": 2, "path": "home-2"}]}],
+            "confirm": False,
+        },
+        "open": True, "locked": False, "ticks": False,
+    }
+
+
+def test_fixing_all_leaves_the_choice_to_the_server(fix_dialog):
+    assert fix_dialog["askedForAll"] is None
+    assert fix_dialog["markup"].count('type="checkbox" checked') == 3
+
+
+def test_a_fix_confirms_exactly_what_was_previewed(fix_dialog):
+    assert fix_dialog["confirmed"] == {
+        "confirm": True,
+        "fixes": [
+            {"dashboard": "a", "stamp": "a-2", "views": [
+                {"view": 0, "path": "start-2"}, {"view": 2, "path": "home-2"},
+            ]},
+            {"dashboard": "b", "stamp": "b-2", "views": [{"view": 1, "path": "home"}]},
+        ],
+    }
+
+
+def test_an_edited_path_waits_for_its_own_preview(fix_dialog):
+    assert fix_dialog["typed"] == {"locked": True, "sent": 1}
+    assert fix_dialog["oneTimer"] == 1
+    assert fix_dialog["asked"]["locked"] is True
+    assert fix_dialog["asked"]["confirm"] is False
+    assert fix_dialog["asked"]["fixes"][0]["views"][0] == {"view": 0, "path": "start-2"}
+    assert fix_dialog["answered"]["locked"] is False
+    assert "a 2" in fix_dialog["answered"]["result"]
+    # The fields are not redrawn, or the caret would jump.
+    assert fix_dialog["answered"]["fieldsKept"] is True
+
+
+def test_an_older_fix_preview_that_comes_late_is_dropped(fix_dialog):
+    assert fix_dialog["duringEdit"] == {"locked": True, "old": False}
+    assert fix_dialog["lateAnswer"]["locked"] is False
+    assert "NEW" in fix_dialog["lateAnswer"]["result"]
+    assert "OLD" not in fix_dialog["lateAnswer"]["result"]
+    assert fix_dialog["afterLate"] == {
+        "dashboard": "b", "stamp": "b-NEW", "views": [{"view": 1, "path": "newest"}],
+    }
+
+
+def test_a_failed_preview_is_said_inside_the_dialog(fix_dialog):
+    assert fix_dialog["thrown"] == {
+        "open": True, "locked": True, "said": "no answer", "banner": None, "result": "",
+    }
+    assert fix_dialog["refused"] == {"locked": True, "said": "refused"}
+    assert fix_dialog["recovered"] == {"locked": False, "said": ""}
+
+
+def test_a_dashboard_with_an_error_is_left_out_of_the_fix(fix_dialog):
+    assert fix_dialog["oneError"] == {"locked": False}
+    assert fix_dialog["allErrors"] == {
+        "locked": True, "reasons": ["bad path", "a number"], "result": "",
+    }
+    assert [f["dashboard"] for f in fix_dialog["onlyGood"]] == ["b"]
+
+
+def test_unticking_a_whole_dashboard_clears_its_preview(fix_dialog):
+    assert fix_dialog["cleared"] == {"locked": True, "reason": "", "result": ""}
+    assert [f["dashboard"] for f in fix_dialog["askedWithout"]] == ["b"]
+    assert fix_dialog["without"] == {"locked": False, "result": ""}
+    # Nothing ticked: locked, and not even a question goes out.
+    assert fix_dialog["nothing"] == {"locked": True, "calls": 2, "result": ""}
+    assert fix_dialog["confirmedWithout"] == [
+        {"dashboard": "b", "stamp": "b-3", "views": [{"view": 1, "path": "home"}]},
+    ]
+
+
+def test_a_save_announced_before_the_answer_is_not_missed(fix_dialog):
+    assert fix_dialog["early"] == {"busy": 0, "error": None, "timers": 0}
+
+
+def test_cancelling_a_fix_writes_nothing(fix_dialog):
+    # One call each: the preview the dialog opened with.
+    assert fix_dialog["cancelled"] == {"calls": 1, "timers": 0}
+    assert fix_dialog["afterEscape"] == 1
+    assert fix_dialog["left"] == 0
+
+
+def test_a_partly_failed_fix_names_the_dashboard_and_the_reason(fix_dialog):
+    assert fix_dialog["waited"] == 1
+    assert "Beta: it was changed" in fix_dialog["partialError"]
+    assert "Alpha" not in fix_dialog["partialError"]
+
+
+def test_a_fix_that_wrote_nothing_waits_for_no_announcement(fix_dialog):
+    none = fix_dialog["noneError"]
+    assert "Beta: it was changed" in none["error"]
+    # Nor may a later save be swallowed by a wait nobody needs.
+    assert (none["busy"], none["timers"], none["stillWaiting"]) == (0, 0, False)
+    assert fix_dialog["writeThrew"] == {"error": "went away", "busy": 0, "timers": 0}
+
+
+def test_a_fix_nobody_waits_for_any_more_opens_no_dialog(fix_dialog):
+    assert fix_dialog["refusedFirst"] == {"open": False, "error": "nothing left"}
+    assert fix_dialog["movedOn"] is False

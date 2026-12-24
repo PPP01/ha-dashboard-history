@@ -6,7 +6,7 @@
  */
 
 const PARTS = new URL(import.meta.url).search;
-const { escape } = await import(`./render.js${PARTS}`);
+const { escape, renderDiff } = await import(`./render.js${PARTS}`);
 
 const hintWord = (count) => (count === 1 ? "hint" : "hints");
 
@@ -57,11 +57,13 @@ const toggle = (entry, what, hidden) =>
   `<button class="act ghost" data-${hidden ? "hide" : "show"}="${escape(entry.key)}" data-what="${what}"
            aria-label="${hidden ? "Hide" : "Show again:"} ${escape(entry.title)}">${hidden ? "Hide" : "Show again"}</button>`;
 
+// `view` counts from 0, people count from 1.
+const viewName = ({ title, view }) =>
+  title ? `"${title}" (view ${view + 1})` : `View ${view + 1}`;
+
 const renderHint = (dashboard, hint) => {
-  // `view` counts from 0, people count from 1.
-  const number = hint.view + 1;
-  const name = hint.title ? `"${hint.title}" (view ${number})` : `View ${number}`;
-  const where = escape(`view ${number} of ${dashboard.title}`);
+  const name = viewName(hint);
+  const where = escape(`view ${hint.view + 1} of ${dashboard.title}`);
   return `<li>
       <p>${escape(SENTENCES[hint.rule]?.(name, hint.path) ?? name)}</p>
       <p class="muted">Suggested path: ${escape(hint.suggestion)}</p>
@@ -151,3 +153,55 @@ export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => 
     : "";
   return head(fixAll) + status + failed + hinted + unrecorded + fold;
 };
+
+/**
+ * What a fix does to one dashboard: the warning and the diff. Nothing
+ * where there is an error, since an empty diff reads "No difference".
+ */
+export const renderFixResult = (entry) =>
+  !entry || entry.error
+    ? ""
+    : `${entry.costs_undo
+      ? `<p class="fixwarn">Older changes to this dashboard can then no longer be undone one by one. You can still set the whole dashboard back.</p>`
+      : ""}
+      <details class="raw">
+        <summary><span class="glyph">&lt;/&gt;</span> Technical details</summary>
+        ${renderDiff(entry.diff)}
+      </details>`;
+
+// `data-dash` is the position in the first answer: a key may hold
+// anything, a number can go into a selector as it is.
+const renderFixView = (dashboard, index, view, many) => {
+  const name = viewName(view);
+  const id = `fix-${index}-${escape(view.view)}`;
+  const at = `data-dash="${index}" data-number="${escape(view.view)}"`;
+  return `<div class="fixrow">
+      ${many
+      ? `<input type="checkbox" checked ${at}
+             aria-label="${escape(`Fix view ${view.view + 1} of ${dashboard.title}`)}">`
+      : ""}
+      <label for="${id}">${escape(name)}</label>
+      <input class="text" type="text" id="${id}" ${at} value="${escape(view.chosen)}"
+             aria-label="${escape(`URL path for ${name} of ${dashboard.title}`)}"
+             aria-describedby="fix-error-${index}"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>`;
+};
+
+/**
+ * The body of the fix dialog, from the first preview. `many` puts a tick
+ * before every view.
+ *
+ * Later previews replace only `data-fix-error` and `data-fix-result`:
+ * drawing the fields anew would move the caret of whoever is typing.
+ */
+export const renderFixPreview = (answer, many) =>
+  answer.dashboards
+    .map((dashboard, index) => `<section class="fixdash">
+      <h3>${escape(dashboard.title)}</h3>
+      ${dashboard.views.map((view) => renderFixView(dashboard, index, view, many)).join("")}
+      <p class="fixerror" id="fix-error-${index}" role="alert" data-fix-error="${index}">${escape(dashboard.error)}</p>
+      <div data-fix-result="${index}">${renderFixResult(dashboard)}</div>
+    </section>`)
+    .join("")
+  + `<p class="muted">When comparing with older states, a view may be listed as missing although it is still there. Putting it back would add a second copy.</p>`;
