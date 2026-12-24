@@ -58,7 +58,8 @@ existing ones:
    `stamp` of each dashboard. Check `applied` for every dashboard.
    If you left `fixes` out in the preview, build it from the answer: `key`
    becomes `dashboard`, `chosen` becomes `path`, and each view holds only
-   `view` and `path`.
+   `view` and `path`. Leave out dashboards that carry an `error`: they
+   have no `stamp`, and one entry without it rejects the whole call.
 
 `view` is the position in `views`, counted from 0. The fields and a YAML
 example are in the [actions reference](services.md#fixing-url-paths).
