@@ -34,6 +34,8 @@ Dashboards are identified by their **key**:
 | `dashboard_history.retitle_version` | Updates the title or description of an existing version tag. | No |
 | `dashboard_history.remove_version` | Removes a version tag (underlying dashboard state is retained). | Yes (`confirm: true` to apply) |
 | `dashboard_history.forget` | Permanently deletes the Git history of a deleted dashboard. | Yes (`confirm: true` to apply) |
+| `dashboard_history.checkup` | Lists views that undo cannot reliably recognise, and dashboards that are not recorded. | Read-only |
+| `dashboard_history.fix_paths` | Gives those views a URL path. | Yes (`confirm: true` and the `stamp` to apply) |
 | `dashboard_history.debug_snapshot` | Lists the dashboards the integration can currently read: their keys and number of views. | Read-only |
 
 Every action answers with data rather than just doing something. In a script or automation Home Assistant therefore **requires** a `response_variable` on every one of these steps, even if you never read the answer; without it the step fails. In **Developer Tools → Actions** the answer is shown below the button, and `response_variable` is not needed. Calls through the API have to ask for the response (`return_response`).
@@ -62,6 +64,8 @@ Every action answers with data rather than just doing something. In a script or 
 | `remove_version` | `dashboard`, `name` (both required); `confirm` |
 | `forget` | `dashboard`, `confirm` — only for a dashboard that Home Assistant no longer has |
 | `debug_snapshot` | none |
+| `checkup` | none |
+| `fix_paths` | `fixes` — a list, one entry per dashboard: `dashboard`, `views` (each with `view`, the position counted from 0, and `path`), and `stamp`; `confirm`. Without `confirm`, `fixes` may be left out; with it, `fixes` and every `stamp` are required |
 
 Three fields come up on more than one action:
 
@@ -75,10 +79,31 @@ Three fields come up on more than one action:
 
 ## Safety & Previews: Two-Step Write Pattern
 
-Any action that writes to a dashboard or rewrites history (`restore_state`, `undo_change`, `restore_deleted`, `remove_version`, `forget`) implements a safety-first contract:
+Any action that writes to a dashboard or rewrites history (`restore_state`, `undo_change`, `restore_deleted`, `fix_paths`, `remove_version`, `forget`) implements a safety-first contract:
 
-1. **Step 1 (Preview):** Call the action without `confirm: true`. The action writes nothing and answers with what would happen: a diff and a plain-language description for the three that write to a dashboard, the version's own words for `remove_version`, and a count of what would be lost for `forget`.
+1. **Step 1 (Preview):** Call the action without `confirm: true`. The action writes nothing and answers with what would happen: a diff and a plain-language description for `restore_state`, `undo_change` and `restore_deleted`, a diff per dashboard for `fix_paths`, the version's own words for `remove_version`, and a count of what would be lost for `forget`.
 2. **Step 2 (Execution):** Call the action with `confirm: true` to execute the change.
+
+### Fixing URL paths
+
+`checkup` answers with:
+- `checked` — `false` if the dashboards could not be checked right now; the lists are then empty.
+- `failed` — titles of dashboards that could not be read.
+- `dashboards` — every dashboard with hints, and every hidden one: `key`, `title`, `hidden`, and `hints`. A hint holds `rule` (`missing_path` or `duplicate_path`), `view` (position, counted from 0), `title`, `path`, `suggestion` and `edit_url`.
+- `unrecorded` — dashboards without a history: `key`, `title`, `reason` (`never_saved`, `yaml` or `unsafe_key`) and `hidden`.
+
+`fix_paths` is used twice:
+
+1. **Preview.** Call it without `confirm`. Leave `fixes` out to get the suggested path for every view in every dashboard that is not hidden, or name dashboards, views and paths yourself. The answer holds, per dashboard: `key`, `title`, `views` (with `chosen`, the path to be set), `diff`, `stamp`, `costs_undo` and `error`.
+2. **Write.** Send `fixes` with `confirm: true`, with the same views and paths as in the preview and the `stamp` of each dashboard. A `stamp` is only good for exactly those paths on exactly that state: if the dashboard has changed since, it is not written.
+
+A new path may hold letters without accents, digits, `-` and `_`. It must not be just a number or `hass-unused-entities`, and no other view of the dashboard may have it. Only views that `checkup` reports can be changed this way.
+
+`costs_undo: true` means: after this fix, older changes to the dashboard can no longer be undone one by one (see [Limitations](limitations.md#measured-behaviour-across-edge-cases)). Setting the whole dashboard back still works.
+
+Dashboards are written one after the other, each completely or not at all. The current state is recorded first; there is no override if that fails. The answer lists `applied` and `error` for **each** dashboard. The action raises an error only if none was written, so check every entry.
+
+Hiding a dashboard's hints is done in the panel; there is no action for it.
 
 ---
 
@@ -171,6 +196,34 @@ data:
   dashboard: living-room
   revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
   position: 0
+  confirm: true
+response_variable: result
+```
+
+### 6. Give views a URL path
+
+```yaml
+# Step 1: Preview. `view` is the position, counted from 0.
+action: dashboard_history.fix_paths
+data:
+  fixes:
+    - dashboard: living-room
+      views:
+        - view: 0
+          path: home
+response_variable: preview
+```
+
+```yaml
+# Step 2: The same views and paths, with the stamp from the preview
+action: dashboard_history.fix_paths
+data:
+  fixes:
+    - dashboard: living-room
+      views:
+        - view: 0
+          path: home
+      stamp: "{{ preview.dashboards[0].stamp }}"
   confirm: true
 response_variable: result
 ```

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Dashboard check
+
+- Undo and Put back tell views apart by their URL path. The panel now
+  shows which dashboards have views without one, or sharing one, before
+  an undo is refused. One entry under Repairs says so too.
+- A missing or shared path can be fixed from the panel, one view or all
+  at once, after a preview. In a dashboard with several views, older
+  changes can then no longer be undone one by one; the preview says so.
+- A dashboard can be hidden from the check.
+- The overview also names dashboards that are not recorded, and why.
+- Two new actions: `dashboard_history.checkup` and
+  `dashboard_history.fix_paths`.
+
 ## v0.12.0
 
 Actions that fail now raise an error, and a recording that failed shows

@@ -39,6 +39,25 @@ Details that are easy to miss:
   title. Run `dashboard_history.debug_snapshot` first if you don't know
   it.
 
+## Give new views a URL path
+
+A view without a `path`, or sharing one with another view, is only known
+by its position, and single changes to it often cannot be undone later.
+When you create a view, give it a `path` of its own right away. To fix
+existing ones:
+
+1. Call `dashboard_history.checkup` to see which views are affected.
+2. Call `dashboard_history.fix_paths` without `confirm`. You get, per
+   dashboard, the `diff`, a `stamp` and `costs_undo`.
+3. Tell the person what would change. Where `costs_undo` is `true`,
+   older changes to that dashboard can afterwards no longer be undone
+   one by one, so ask before you go on.
+4. Call `fix_paths` with `confirm: true`, the same `fixes` and the
+   `stamp` of each dashboard. Check `applied` for every dashboard.
+
+`view` is the position in `views`, counted from 0. The fields and a YAML
+example are in the [actions reference](services.md#fixing-url-paths).
+
 ## Other actions worth knowing about
 
 - `dashboard_history.explain` turns one recorded change into a

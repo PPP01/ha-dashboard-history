@@ -48,6 +48,7 @@ The real-world figures quoted here and elsewhere in the documentation (how many 
 | …and was edited in the same save | Same | **Refuses** | Adds older copy as duplicate | **Works** |
 | …and another view occupies its index | Same | **Refuses** | Writes into other view | **Works** |
 | **View URL path changed** | `1 view removed, 1 view added` | **Exact** | Adds older view copy | **Works** |
+| **URL path added to a view that had none** (dashboard check or editor) | `1 view removed, 1 view added` | In a dashboard with several views **refuses** for older changes, on every view; with a single view still **exact** until a second view is added | Adds older view copy | **Works** |
 | **Path freed and reused** by a new view | Treated as card edits | Writes old cards into new view | — | **Works** |
 | **Two views sharing one path** | Treated as cards removed | **Refuses** | **Refuses** | **Works** |
 
@@ -88,6 +89,7 @@ Home Assistant assigns sections **no unique identifier and no URL path**. A sect
 On the installation this was built against, 8 of 67 views have no URL path (relying on positional index). If an earlier view is deleted, the positional index of subsequent pathless views shifts.
 - Both *Undo* and *Put back* detect when positional shifts make identity ambiguous and **refuse** rather than risk corrupting your layout.
 - Use **Replace the whole dashboard** to recover pathless view structures cleanly.
+- The [Dashboard check](user-guide.md#dashboard-check) lists views without a URL path, and views sharing one, and can give them a path. Doing so has a price for older changes (the row *URL path added* above); changes made afterwards are protected better.
 
 ---
 

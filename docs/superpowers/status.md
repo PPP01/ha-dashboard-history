@@ -1,6 +1,6 @@
 # Aktueller Stand
 
-Stand: 2026-12-23. Dieses Dokument ist der Einstiegspunkt: was gebaut ist,
+Stand: 2026-12-24. Dieses Dokument ist der Einstiegspunkt: was gebaut ist,
 was noch offen ist, welche Module es gibt. Es ersetzt nicht die Spec — die
 bleibt bindend bei Widersprüchen — und nicht das Journal unter `plans/` und
 `reviews/`, das chronologisch und unverändert stehen bleibt. Bei jedem
@@ -34,6 +34,7 @@ Die Spec vergibt seit 2026-09-02 einen Buchstaben je größerem Vorhaben
 | — | Ungespeicherte Änderungen in der Dashboard-Liste – oranger Streifen und Zähler (Issue #49). Regel: ein Dashboard zählt 0, wenn sein neuester Stand einer seiner Versionen gleicht (wie die Karte »Right now«) | Erledigt (2026-10-01) | `plans/2026-10-01-ungespeicherte-aenderungen-in-der-liste.md` (mit Nachtrag zur geänderten Regel), `reviews/2026-10-01-issue-49-*.md` |
 | — | Startdauer als sechster Diagnose-Sensor »Startup time« mit Bauzeit des Revisionsindex als Attribut, dazu Block `startup` im Diagnose-Bericht (Schema 2) (Issue #52) | Erledigt (2026-10-02) | `plans/2026-10-02-startdauer-sensor.md`, `reviews/2026-10-02-startdauer-sensor-review-*.md` |
 | — | Dienste unabhängig vom Config Entry, Misserfolg als Ausnahme, Reparaturhinweis bei misslungener Aufzeichnung – aus der Prüfung gegen Quality Scale und Marketplace | Erledigt (2026-12-23), veröffentlicht mit v0.12.0. Danach auf `main`, noch ohne Release: Entladen wartet auf laufende Aufzeichnungen (Review 2, `tests/integration/run_unload.py`) | `plans/2026-12-23-dienste-und-reparaturhinweis.md`, `reviews/2026-12-23-*.md` |
+| — | Eignungsprüfung der Dashboards: Ansichten ohne eigenen URL-Pfad melden (Übersicht im Panel, Reparatureintrag), nach Vorschau korrigieren (`checkup`, `fix_paths`), je Dashboard ausblenden | Erledigt (2026-12-24) auf dem Branch `dashboard-check`, noch nicht gemergt und ohne Release | `specs/2026-12-24-eignungspruefung-design.md`, `plans/2026-12-24-eignungspruefung.md` |
 
 ## Laufzeit `forget` (Versionsmarken in einem Zug)
 
@@ -202,9 +203,9 @@ Zweifeln über den aktuellen Stand zählt der Code, nicht diese Zeile.
 
 ## Modul-Übersicht
 
-`custom_components/dashboard_history/`, nach Aufgabe geordnet. Die sieben
-mit ✓ müssen HA-frei bleiben (siehe CLAUDE.md, »Harte Regeln«) und sind es
-laut Grep auch (Stand 2026-09-19), seit Vorhaben P zusätzlich von `lint-imports` geprüft.
+`custom_components/dashboard_history/`, nach Aufgabe geordnet. Die acht
+mit ✓ müssen HA-frei bleiben (siehe CLAUDE.md, »Harte Regeln«; `checkup.py`
+fehlt dort noch) und werden seit Vorhaben P von `lint-imports` geprüft.
 
 | Datei | Aufgabe |
 |---|---|
@@ -215,6 +216,8 @@ laut Grep auch (Stand 2026-09-19), seit Vorhaben P zusätzlich von `lint-imports
 | `keys.py` ✓ | Welcher Dashboard-Schlüssel gültig/gelöscht ist |
 | `store.py` ✓ | Das Git-Repository selbst: Commits, Tags, Notizen, Indizes |
 | `report.py` ✓ | Erzeugt den anonymisierten Diagnose-Bericht (reine Zahlen, keine Dashboard-Inhalte) |
+| `checkup.py` ✓ | Regeln der Eignungsprüfung: fehlende und doppelte View-Pfade, Pfadvorschlag, Korrektur auf einer Kopie, wann der Reparatureintrag wieder erscheint |
+| `monitor.py` | Löst die Prüfung aus (Start, Speichern, Anlegen, Löschen), merkt sich Ausgeblendetes und hält den Reparatureintrag aktuell |
 | `capture.py` | Hört auf `lovelace_updated`, liest den Stand aus dem Speicher |
 | `snapshot.py` | Liest Dashboard-Konfigurationen direkt aus Home Assistant |
 | `milestones.py` | Legt automatische Tages-/Initial-Versionen an |

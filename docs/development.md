@@ -13,9 +13,10 @@ flowchart TD
     subgraph HA_Layer ["Home Assistant Integration Layer (Async)"]
         Init["__init__.py (Lifecycle)"]
         Capture["capture.py (Lovelace Event Hooks)"]
-        Services["services.py (16 Admin Actions)"]
+        Services["services.py (18 Admin Actions)"]
         WS["websocket_api.py (Panel RPC API)"]
         Panel["panel.py (Static Assets & HTML Serving)"]
+        Monitor["monitor.py (Dashboard Check & Repair Issue)"]
     end
 
     subgraph Core_Layer ["Core Logic (Pure Python, Zero HA Imports)"]
@@ -26,13 +27,14 @@ flowchart TD
         Versions["versions.py (Milestone Tags & Automatic Versioning Rules)"]
         Keys["keys.py (Dashboard Key Normalization & Slugs)"]
         YamlIO["yaml_io.py (YAML Round-Trip & Formatting)"]
+        Checkup["checkup.py (Dashboard Check Rules & Path Fixes)"]
     end
 
     HA_Layer -->|Calls via Executor| Core_Layer
 ```
 
 ### Pure Python Modules (No HA Imports)
-The following seven modules contain zero `import homeassistant` statements:
+The following eight modules contain zero `import homeassistant` statements:
 - `analyze/`: Package (`model`, `matching`, `removed`, `explain`, `undo`) for card diffs, moves, additions, deletions, explanations, and undo planning.
 - `restore.py`: Generates surgical undo patches, conflict detection, and replacement previews.
 - `store.py`: Dulwich-based repository storage, commit creation, and tree management.
@@ -40,6 +42,7 @@ The following seven modules contain zero `import homeassistant` statements:
 - `report.py`: The anonymized `data` block of the diagnostics download — counts and sizes only.
 - `keys.py`: Canonical dashboard key normalization (`lovelace.xxx` vs `_default` vs slug).
 - `yaml_io.py`: Deterministic YAML parsing and serialisation.
+- `checkup.py`: The dashboard check — which views lack a URL path of their own, suggested paths, applying a fix to a copy, and when the repair issue is news.
 
 Because they are free of Home Assistant dependencies, they can be tested instantly in standard Python environments.
 
@@ -114,11 +117,12 @@ python3 tests/integration/look_at_panel.py
 - **Integration code:** The working tree `custom_components/dashboard_history` is bind-mounted directly into the container. Code changes take effect immediately upon container restart (`docker restart dashboard-history-test`).
 
 ### Container-Internal Tests
-To test operations that require Home Assistant imports without spinning up the full event loop (e.g. calendar boundaries, or unloading in the middle of a recording):
+To test operations that require Home Assistant imports without spinning up the full event loop (e.g. calendar boundaries, unloading in the middle of a recording, or a save that arrives while a path fix is being written):
 
 ```bash
 docker exec -i dashboard-history-test python3 - < tests/integration/run_day_marks.py
 docker exec -i dashboard-history-test python3 - < tests/integration/run_unload.py
+docker exec -i dashboard-history-test python3 - < tests/integration/run_save_guard.py
 ```
 
 ---

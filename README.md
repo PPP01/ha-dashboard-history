@@ -127,7 +127,7 @@ If a dashboard could not be recorded — a full disk, for example — Home Assis
 | 📖 **[User Guide](docs/user-guide.md)** | Step-by-step panel usage, Simple/Advanced mode, Compare mode, search, and deleted dashboards |
 | ⚙️ **[How It Works](docs/how-it-works.md)** | Architecture, 4-pass card matching without IDs, container model, mathematical undo safety |
 | ⚠️ **[Limitations](docs/limitations.md)** | Complete empirical matrix, edge cases, and design refusals — with a full case-by-case appendix for anyone who wants to go deeper |
-| ⚡ **[HA Actions (Services)](docs/services.md)** | Automation reference for all 16 `dashboard_history.*` actions with YAML examples |
+| ⚡ **[HA Actions (Services)](docs/services.md)** | Automation reference for all 18 `dashboard_history.*` actions with YAML examples |
 | 🤖 **[AI Agents](docs/ai-agents.md)** | How an AI agent changing dashboards through the API (e.g. via MCP) should use `create_version` and `describe` afterwards |
 | 🛠️ **[Development & Testing](docs/development.md)** | Test runner, throwaway Docker instance, real-storage fixtures, and architecture invariants |
 | ❓ **[FAQ](FAQ.md)** | Answers with the reasoning behind them — e.g. why a version number can't be changed afterwards |
@@ -136,7 +136,7 @@ If a dashboard could not be recorded — a full disk, for example — Home Assis
 
 ## Testing & Development
 
-Seven core modules carry no `import homeassistant` and run under plain `pytest`:
+Eight core modules carry no `import homeassistant` and run under plain `pytest`:
 
 ```bash
 python3 -m pytest tests/ -v

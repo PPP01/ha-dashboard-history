@@ -17,6 +17,43 @@ The dashboard list reflects your personal sidebar, in your sidebar's order:
 - If you rearrange your sidebar in another tab, click the **reload icon** in the top right to refresh the list.
 - The default, untouched **Overview** dashboard does not appear at all — it has no stored configuration to read until you edit it once yourself. See [Limitations & Boundaries](limitations.md#dashboards-that-never-appear).
 
+### Dashboard check
+
+Dashboard History tells the views of a dashboard apart by their URL path. A view without one is only known by its position, and two views with the same path cannot be told apart. You usually find that out only when an undo is refused. The dashboard check tells you earlier.
+
+It reports two things:
+- **A view has no URL path.** Once views are moved, added or deleted, single changes to this dashboard can no longer be undone. A new dashboard with its first "Home" view often starts like this.
+- **A view shares its URL path with an earlier view.** Single changes to this dashboard cannot be undone.
+
+Your dashboards work either way. The check never changes anything on its own.
+
+**Where you see it** (in Simple and Advanced view):
+- The **Dashboard check** button above the dashboard list, with the number of hints.
+- A mark with the number next to each affected dashboard in the list, and a line above its history.
+- One entry under **Settings → System → Repairs**. You can ignore it. It comes back when a dashboard gets more hints, and goes away once nothing is left.
+
+The check runs when Home Assistant starts, after a dashboard is saved, created or deleted, and when you open the panel or the check.
+
+**Fixing:**
+- **Fix…** opens the preview for one view. **Fix all** does the same for every dashboard that is not hidden.
+- Each view gets a suggested path, made from its title. You can change it. A path may hold letters without accents, digits, `-` and `_`, but must not be just a number. No two views of a dashboard may end up with the same one.
+- With several views in the list, you can untick the ones you want to leave as they are.
+- **Technical details** shows the exact change. Nothing is written until you click **Save**.
+- Before saving, Dashboard History records the current state. A dashboard that changed since the preview, or whose state cannot be recorded, is not written. The others still are, and a message says what was not saved.
+- **Open in editor** takes you to the view in Home Assistant's editor, if you would rather set the path yourself.
+
+**What a new path costs.** Read this before you fix an older dashboard:
+- In a dashboard with several views, changes made **before** the new path can no longer be undone one by one. This also applies to views you did not touch, and to the fix itself. The preview warns you. Setting the whole dashboard back still works.
+- In a dashboard with a single view, older changes can still be undone, until you add a second view.
+- Giving a shared path its own name loses nothing: those changes could not be undone before either.
+- When you compare with an older state, the view, or cards in it, may be listed as missing although they are still there. **Put back** would add a second copy.
+- Changes made **after** the fix are safer than before. Once every view has its own path, moving or adding views no longer blocks their undo.
+- Links you already have keep working, including links to a view by its number.
+
+**Hiding.** If you would rather leave a dashboard as it is, click **Hide**. Its hints are no longer counted, **Fix all** skips it, and Repairs no longer names it. New hints for it stay quiet too. Hiding applies to all admins. **Show again**, under **Hidden**, brings it back.
+
+**Not recorded.** The check also names dashboards that have no history, and says why: never saved, kept in a YAML file, or a URL that cannot be used as a file name. This is information, not a hint. You can hide it as well. If a hidden dashboard that was never saved gets saved later, its hints show up again.
+
 ### Current state indicators
 
 At the top of the list sits the state your dashboard currently has. This mark is *worked out*, not assumed: if a dashboard was changed behind Home Assistant's back (a hand edit picked up on restart, for example), the newest recorded entry is not what you actually have, and then nothing at the top is marked at all.
