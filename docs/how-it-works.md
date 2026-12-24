@@ -23,7 +23,7 @@ flowchart TD
 
 1. **Pass 1 — Exact match in place:** Identical cards pair up within the same card list. Same content, same position: the card did not change.
 2. **Pass 2 — Global search for moves:** Unpaired cards are looked for across all other views and sections. A card found elsewhere was *moved* (and is therefore not missing).
-3. **Pass 3 — Best-match similarity pairing:** Remaining cards within the same container are paired using a content-based fingerprint (`entity`, `title`, `name`, `heading`, first entity of a list, or first line of text) and scored for similarity. The candidate with the highest similarity score wins. That card was *edited*.
+3. **Pass 3 — Best-match similarity pairing:** Remaining cards within the same container are paired using a content-based fingerprint (`entity`, `title`, `name`, `heading`, first entity of a list, or first line of text) and scored for similarity. The candidate with the highest similarity score wins. That card was *edited*. Two edits change the fingerprint itself and are still recognised, but only where exactly one such card stands on each side of the list: a `heading`, `title` or `name` that was reworded, and a named card whose entity was swapped for another of the same kind while everything else stayed.
 4. **Pass 4 — Additions and Deletions:** Anything still unpaired is classified as a genuine deletion on one side and a genuine addition on the other.
 
 ### Why order and best-match matter
@@ -122,8 +122,8 @@ sequenceDiagram
     REC->>GIT: Reconcile meta/<dashboard>.yaml
 
     Note over HA,GIT: Trigger 3: HA Startup
-    HA->>REC: Startup complete
-    REC->>GIT: Reconcile all dashboards against disk
+    HA->>REC: Integration is set up
+    REC->>GIT: Compare all dashboards with the history (in the background)
 
     Note over HA,GIT: Trigger 4: Pre-write safety net
     REC->>GIT: Commit current live state BEFORE applying any restore/undo
@@ -132,7 +132,9 @@ sequenceDiagram
 1. **`lovelace_updated`:** Fired immediately whenever a dashboard is saved. Committed within milliseconds.
 2. **`panels_updated`:** Fired when dashboards are created, renamed, or deleted. Debounced for 10 seconds to collapse rapid bursts.
 3. **Startup pass:** Reads all dashboards on Home Assistant startup and commits any changes made while offline.
-4. **Pre-write safety snapshot:** Before applying an undo or state restore, the integration records the current state first. You can never lose your current state by going backward.
+4. **Pre-write safety snapshot:** Before applying an undo or state restore, the integration records the current state first. If that fails, the restore is refused unless you explicitly choose to write anyway.
+
+If a recording fails — a full disk, a folder Home Assistant may not write to — your save in Home Assistant is not affected. The dashboard is named under **Settings → System → Repairs** until its current state is in the history. The next save of that dashboard, a restart, or **Record it now** in the panel catches up.
 
 ---
 

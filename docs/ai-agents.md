@@ -23,10 +23,13 @@ description behind, so the change can be found and understood later.
    the edit you just made. This integration has no way to infer intent
    from a diff on its own — that's exactly the part only you know.
 
-Two details that are easy to miss:
+Details that are easy to miss:
 - `create_version` needs no `confirm`. It only tags an already-recorded
   state; nothing on the dashboard changes because of it. It does need an
   admin-level token, like every other action here.
+- Every action here only answers with data, so the call has to ask for
+  the response: `return_response` through the API, `response_variable`
+  in a script. Without it, Home Assistant refuses the call.
 - Without a `revision`, `create_version` raises an error with "not
   recorded yet" when the most recent recorded state is not what the
   dashboard holds — the recording of your change failed. Save the same

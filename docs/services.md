@@ -9,7 +9,7 @@ All actions require Home Assistant administrator privileges.
 ## Addressing Dashboards
 
 Dashboards are identified by their **key**:
-- The dashboard's `url_path` (e.g. `living-room`, `energy`, `tablet-view`).
+- The dashboard's `url_path` (e.g. `living-room`, `kitchen`, `tablet-view`).
 - `_default` for Home Assistant's default main dashboard.
 - Run the `dashboard_history.debug_snapshot` action to see all recognized keys.
 
@@ -34,15 +34,15 @@ Dashboards are identified by their **key**:
 | `dashboard_history.retitle_version` | Updates the title or description of an existing version tag. | No |
 | `dashboard_history.remove_version` | Removes a version tag (underlying dashboard state is retained). | Yes (`confirm: true` to apply) |
 | `dashboard_history.forget` | Permanently deletes the Git history of a deleted dashboard. | Yes (`confirm: true` to apply) |
-| `dashboard_history.debug_snapshot` | Returns internal state and recognized dashboard keys. | Read-only |
+| `dashboard_history.debug_snapshot` | Lists the dashboards the integration can currently read: their keys and number of views. | Read-only |
 
-Every action answers with data rather than just doing something, so in a script or automation use `response_variable` to read the answer. In **Developer Tools → Actions** the answer is shown below the button.
+Every action answers with data rather than just doing something. In a script or automation Home Assistant therefore **requires** a `response_variable` on every one of these steps, even if you never read the answer; without it the step fails. In **Developer Tools → Actions** the answer is shown below the button, and `response_variable` is not needed. Calls through the API have to ask for the response (`return_response`).
 
 ---
 
 ## Fields
 
-`dashboard` is always the dashboard's key (see above). `revision` is a revision hash from `history`, or — for `restore_state` — a version name such as `living-room/v1.2.0`.
+`dashboard` is always the dashboard's key (see above). `revision` is a revision hash from `history`, or a version name such as `living-room/v1.2.0`.
 
 | Action | Fields |
 | :--- | :--- |
@@ -77,7 +77,7 @@ Three fields come up on more than one action:
 
 Any action that writes to a dashboard or rewrites history (`restore_state`, `undo_change`, `restore_deleted`, `remove_version`, `forget`) implements a safety-first contract:
 
-1. **Step 1 (Preview):** Call the action without `confirm: true`. The action writes nothing and returns a response containing the preview, plain-language description, and diff.
+1. **Step 1 (Preview):** Call the action without `confirm: true`. The action writes nothing and answers with what would happen: a diff and a plain-language description for the three that write to a dashboard, the version's own words for `remove_version`, and a count of what would be lost for `forget`.
 2. **Step 2 (Execution):** Call the action with `confirm: true` to execute the change.
 
 ---
@@ -90,17 +90,21 @@ An action that cannot do what was asked raises an error, so a script or automati
 
 ## Practical YAML Examples
 
+Written as steps of a script or automation. For **Developer Tools → Actions**, leave the `response_variable` line out.
+
 ### 1. Tag a milestone before an automated change
 
 ```yaml
 action: dashboard_history.create_version
 data:
   dashboard: living-room
-  revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
   title: "Before automated tablet redesign"
   description: "Automated snapshot taken by deployment script"
   level: minor
+response_variable: version
 ```
+
+Without a `revision`, this marks the most recent recorded state.
 
 ### 2. Surgically undo a specific change
 
@@ -111,6 +115,7 @@ data:
   dashboard: living-room
   revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
   confirm: false
+response_variable: preview
 ```
 
 ```yaml
@@ -120,6 +125,7 @@ data:
   dashboard: living-room
   revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
   confirm: true
+response_variable: result
 ```
 
 ### 3. Restore a deleted dashboard
@@ -130,6 +136,7 @@ data:
   dashboard: old-tablet
   revision: 4f544ba876543210fedcba0987654321abcdef01
   confirm: true
+response_variable: result
 ```
 
 ### 4. Restore a whole dashboard to a named version and preserve current state
@@ -143,23 +150,28 @@ data:
   keep_as_version:
     title: "State before reverting to v1.2.0"
     level: patch
+response_variable: result
 ```
 
 ### 5. Additively restore a single deleted card
 
 ```yaml
-# 1. Inspect what was deleted since revision
+# Step 1: Inspect what was deleted since that revision
 action: dashboard_history.deleted_since
 data:
   dashboard: living-room
   revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
+response_variable: missing
+```
 
-# 2. Put back the card at index position 0
+```yaml
+# Step 2: Put back the item whose `position` in that answer is 0
 action: dashboard_history.restore_deleted
 data:
   dashboard: living-room
   revision: 939b93231b6f9ea7349d5c3e8a875534865facf3
   position: 0
   confirm: true
+response_variable: result
 ```
 

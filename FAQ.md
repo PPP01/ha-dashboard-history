@@ -366,8 +366,8 @@ not how big it is — the opposite of what it feels like it should be.
 And if your history really has outgrown its disk, then what to delete
 is the history, not one dashboard inside it: it is a single directory,
 `dashboard_history`, next to your `configuration.yaml`. Stop Home
-Assistant, delete it, and you have every megabyte back at once; an
-empty history starts again with the next save.
+Assistant, delete it, and you have every megabyte back at once; a
+new history begins with the next start.
 
 ### How do I get back a dashboard I forgot for good?
 

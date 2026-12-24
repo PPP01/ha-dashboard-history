@@ -34,7 +34,7 @@ You can switch between two views using the segmented control in the top bar. You
 
 Simple view is designed for quick, everyday recovery (*"put it back to how it was on Tuesday"*):
 - Shows only **named versions** (milestones), each forming a collapsible section.
-- At the top, the **Current state** box shows where you stand:
+- At the top, the **Right now** box shows where you stand:
   - If you are on a named version, it displays the version number, title, and date.
   - If changes were made since the last version, it displays **Undo / Go back to &lt;version&gt;** and **Save this as a version**.
   - Once the dashboard stands on a version, the box offers neither: to give the same state a second name, switch to the advanced view.
@@ -52,7 +52,7 @@ Advanced view exposes every single recorded change:
 - Version headers divide the changes into logical sections.
 - Every row shows the automatic change summary (e.g. *"living-room: 1 removed"*), the timestamp, and the short commit hash.
 - Click any row to expand its details and access the action bar.
-- The **Right now** box carries **Save this as a version** while the dashboard has changed since the last version, and **Save this as another version** while it stands on one — the simple view only has the first. The second asks once whether you really want another name for the same state before the dialog opens. Neither appears, in either view, while the state the dashboard holds has not been recorded yet — after a recording failed — because a version can only name a recorded state. The box then says **not recorded** and offers **Record it now**, which writes that state into the history; if that fails too, the message names the line to look for in the Home Assistant log. The next save, a restart, or **Undo** (going back records the current state first) catch up with it as well.
+- The **Right now** box carries **Save this as a version** while the dashboard has changed since the last version, and **Save this as another version** while it stands on one — the simple view only has the first. The second asks once whether you really want another name for the same state before the dialog opens. Neither appears, in either view, while the state the dashboard holds has not been recorded yet — after a recording failed — because a version can only name a recorded state. The box then says **not recorded** and offers **Record it now**, which writes that state into the history; if that fails too, the message names the line to look for in the Home Assistant log. As long as something is missing, Home Assistant also names the dashboard under **Settings → System → Repairs**, with what to check; that notice goes away by itself once the state is recorded. The next save, a restart, or **Undo** (going back records the current state first) catch up with it as well.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/05-history-overview-dark.png">
@@ -198,7 +198,7 @@ Hover over any change row in Advanced view and click the **pencil icon**:
 
 ## Renames, Icons, and Sidebar Visibility
 
-A dashboard's title, icon, and sidebar setting live in Home Assistant's own registry rather than in the dashboard configuration, and Home Assistant fires no event when they change. Dashboard History picks them up the same way it notices a dashboard being created or deleted — through the sidebar-panel update — so a rename shows up in the history as *"renamed to '…'"*, and a restored dashboard comes back under the name it currently has, not the name it had when that state was recorded.
+A dashboard's title, icon, and sidebar setting live in Home Assistant's own registry rather than in the dashboard configuration, and Home Assistant fires no event when they change. Dashboard History picks them up the same way it notices a dashboard being created or deleted — through the sidebar-panel update — so a rename shows up in the history as *"renamed to '…'"*, and restoring an earlier state of a dashboard that still exists leaves its current name and icon alone. A deleted dashboard is recreated with the title and icon it had in the state you restore.
 
 ---
 
@@ -207,11 +207,11 @@ A dashboard's title, icon, and sidebar setting live in Home Assistant's own regi
 When a dashboard is deleted in Home Assistant, Dashboard History detects the removal within about 10 seconds (via panel update events):
 - The deleted dashboard is moved to a **Deleted (N)** section at the bottom of the panel sidebar.
 - **Nothing is lost:** Its full history, cards, title, icon, and sidebar settings are preserved.
-- Selecting the deleted dashboard displays a banner with **Bring it back**. Clicking it restores the dashboard into Home Assistant with a single click.
+- Selecting the deleted dashboard displays a banner with **Bring it back**. Clicking it shows a preview; once you confirm, the dashboard is created again in Home Assistant with its last recorded content.
 
 ### Forgetting a dashboard for good
 
 If you are certain you will never need a deleted dashboard again, the **Forget for good** button permanently purges its history.
-- Prompts with a confirmation dialog showing the number of commits, time range, and notes that will be removed.
+- Prompts with a confirmation dialog showing the number of recorded states, their time range, and how many carry a note of yours.
 - **This operation rewrites the internal git repository.**
 - Live dashboards cannot be forgotten; a dashboard must be deleted in Home Assistant before its history can be purged.

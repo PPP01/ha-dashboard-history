@@ -32,6 +32,8 @@ The real-world figures quoted here and elsewhere in the documentation (how many 
 | Situation | What the history says | Undo this change | Put back (Compare Mode) | Whole-state restore |
 | :--- | :--- | :--- | :--- | :--- |
 | **Card with nothing to recognise it by**, edited | `1 removed, 1 added` | **Exact** | Offered (would duplicate) | **Works** |
+| **The field a card is recognised by** changed — a tile without a name given another entity, the first line of a markdown card | `1 removed, 1 added` | **Exact** | Offered (would duplicate) | **Works** |
+| **Card inside a stack or grid card** changed, added or deleted | `1 edited` for the whole stack; the text may name another card inside it ([issue #16](https://github.com/PPP01/ha-dashboard-history/issues/16)), the diff is right | **Exact** for the stack as a whole | Not offered | **Works** |
 | **Card moved and edited** in one save | `1 removed, 1 added` | **Exact** | Offered (would duplicate) | **Works** |
 | **Badge** added, edited, moved or deleted | Named, e.g. *the badge entity: sun.sun was added* | **Exact** while the badge is unchanged since | Not offered | **Works** |
 | **View or dashboard setting** changed (`icon`, `strategy:` key, …) | Named, e.g. *the setting "icon" was changed* | **Exact** while the value is unchanged since | Not offered | **Works** |

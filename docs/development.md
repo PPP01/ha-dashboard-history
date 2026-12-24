@@ -11,7 +11,7 @@ The codebase strictly separates core business logic from Home Assistant runtime 
 ```mermaid
 flowchart TD
     subgraph HA_Layer ["Home Assistant Integration Layer (Async)"]
-        Init["__init__.py (Lifecycle & Config Flow)"]
+        Init["__init__.py (Lifecycle)"]
         Capture["capture.py (Lovelace Event Hooks)"]
         Services["services.py (16 Admin Actions)"]
         WS["websocket_api.py (Panel RPC API)"]
@@ -63,6 +63,9 @@ These rules are non-negotiable across the entire codebase:
 Unit tests are executed via `pytest`:
 
 ```bash
+# Once, best in a virtualenv outside the repository
+python3 -m pip install pytest pyyaml "dulwich==1.2.14"
+
 # Run the entire test suite
 python3 -m pytest tests/ -v
 ```
@@ -95,6 +98,9 @@ While unit tests cover the pure Python core, integration with Home Assistant's e
 # Start the disposable Home Assistant container
 docker compose -f docker/compose.yaml up -d
 
+# Once: what the checks need on your side
+python3 -m pip install requests websockets
+
 # Run end-to-end WebSocket and service verification
 python3 tests/integration/run_checks.py
 
@@ -108,10 +114,11 @@ python3 tests/integration/look_at_panel.py
 - **Integration code:** The working tree `custom_components/dashboard_history` is bind-mounted directly into the container. Code changes take effect immediately upon container restart (`docker restart dashboard-history-test`).
 
 ### Container-Internal Tests
-To test operations that require Home Assistant imports without spinning up the full event loop (e.g. historical date and calendar boundary calculations):
+To test operations that require Home Assistant imports without spinning up the full event loop (e.g. calendar boundaries, or unloading in the middle of a recording):
 
 ```bash
 docker exec -i dashboard-history-test python3 - < tests/integration/run_day_marks.py
+docker exec -i dashboard-history-test python3 - < tests/integration/run_unload.py
 ```
 
 ---

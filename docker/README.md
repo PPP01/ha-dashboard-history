@@ -78,12 +78,11 @@ as root outside a virtualenv and installs requirements into the image's own
 inside the container — recreate it and Home Assistant installs again on the
 next start, so the network has to work.
 
-## One more thing about this machine
+## Only reachable from this machine
 
-WSL runs in `networkingMode=bridged` here, so this machine has a real
-address on the LAN. Anything bound to `0.0.0.0` is reachable from the whole
-network, which is why the compose file publishes to `127.0.0.1` and why
-that detail is not cosmetic. Home Assistant's own `http: server_host:`
+A port published on `0.0.0.0` is reachable from the whole network, which is
+why the compose file publishes to `127.0.0.1` and why that detail is not
+cosmetic. Home Assistant's own `http: server_host:`
 setting did *not* take effect in this container; Docker's port binding did.
 
 ## What this does not replace

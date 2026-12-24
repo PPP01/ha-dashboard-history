@@ -93,6 +93,8 @@ The integration reports on itself, so you can see what it uses before it becomes
 - **Six diagnostic sensors** — *Size*, *Recorded states*, *Dashboards*, *Versions*, *Last capture* and *Startup time* — refreshed every 15 minutes and after every save. They are diagnostic entities, grouped under one Dashboard History device.
 - **A downloadable diagnostics report** under **Settings → Devices & Services → Dashboard History → ⋮ → Download diagnostics**: counts and sizes only, nothing from inside your dashboards. If you are willing to share it, [CONTRIBUTING.md](CONTRIBUTING.md) explains how and what it contains.
 
+If a dashboard could not be recorded — a full disk, for example — Home Assistant tells you under **Settings → System → Repairs**. The notice names the dashboard and disappears once its state is in the history.
+
 ---
 
 ## 4. Capabilities & Limitations
