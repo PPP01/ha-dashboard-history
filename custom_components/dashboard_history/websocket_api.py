@@ -20,7 +20,7 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant
 
 from . import operations
-from .const import DOMAIN, KEEP_AS_VERSION
+from .const import DOMAIN, FIXES, KEEP_AS_VERSION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -276,6 +276,30 @@ _COMMANDS = (
             "name": msg["name"],
             "confirm": msg["confirm"],
         },
+    ),
+    _command(f"{DOMAIN}/checkup", {}, operations.async_checkup, lambda msg: {}),
+    _command(
+        f"{DOMAIN}/hide_hints",
+        {
+            **_DASHBOARD,
+            vol.Required("what"): vol.In(["hints", "unrecorded"]),
+            vol.Required("hidden"): bool,
+        },
+        operations.async_hide_hints,
+        lambda msg: {
+            "key": msg["dashboard"],
+            "what": msg["what"],
+            "hidden": msg["hidden"],
+        },
+    ),
+    _command(
+        f"{DOMAIN}/fix_paths",
+        {
+            vol.Optional("fixes"): FIXES,
+            vol.Optional("confirm", default=False): bool,
+        },
+        operations.async_fix_paths,
+        lambda msg: {"fixes": msg.get("fixes"), "confirm": msg["confirm"]},
     ),
 )
 

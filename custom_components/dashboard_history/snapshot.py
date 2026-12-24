@@ -317,3 +317,24 @@ async def async_save_config(hass: HomeAssistant, key: str, config: dict) -> None
             await dashboard.async_save(config)
             return
     raise HomeAssistantError(f"unknown dashboard: {key}")
+
+
+async def async_save_if_unchanged(
+    hass: HomeAssistant, key: str, expected: dict, config: dict
+) -> bool:
+    """Save, but only over the very state `expected` was read as.
+
+    `expected` has to be the object `async_get_config` handed out: Home
+    Assistant replaces it on every save, so identity answers what `==`
+    cannot (`True == 1`). Only this one dashboard is read, because loading
+    another one could pause here, and a save heard in that pause would be
+    overwritten unseen. There is no pause between the comparison and the
+    moment `async_save` puts the new state in place.
+    """
+    for url_path, dashboard in (_lovelace_dashboards(hass) or {}).items():
+        if dashboard_key(url_path) == key:
+            if await dashboard.async_load(False) is not expected:
+                return False
+            await dashboard.async_save(config)
+            return True
+    raise HomeAssistantError(f"unknown dashboard: {key}")

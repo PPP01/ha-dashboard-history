@@ -4019,6 +4019,8 @@ async def run_permissions(access: str) -> None:
         for service, body in (
             ("history", {"dashboard": TARGET}),
             ("restore_state", {"dashboard": TARGET, "revision": "HEAD", "confirm": True}),
+            ("checkup", {}),
+            ("fix_paths", {}),
         ):
             answer = requests.post(
                 f"{BASE}/api/services/dashboard_history/{service}?return_response",
@@ -4031,6 +4033,22 @@ async def run_permissions(access: str) -> None:
                 answer.status_code == 401,
                 f"HTTP {answer.status_code}",
             )
+        async with Socket(theirs["Authorization"].removeprefix("Bearer ")) as socket:
+            for command, body in (
+                ("checkup", {}),
+                ("fix_paths", {}),
+                ("hide_hints", {"dashboard": TARGET, "what": "hints", "hidden": True}),
+            ):
+                refused = ""
+                try:
+                    await socket.call(f"dashboard_history/{command}", **body)
+                except RuntimeError as err:
+                    refused = str(err)
+                check(
+                    f"a non-admin is refused the command {command}",
+                    "unauthorized" in refused,
+                    refused,
+                )
         # And the same call from the administrator still works, so the
         # refusal above is a permission and not a broken service.
         answer = requests.post(
@@ -4234,10 +4252,208 @@ async def run_checkup(access: str) -> None:
                 shown and not names(found, gone),
                 f"shown={shown} {found.get('translation_placeholders')}",
             )
+
+            await _check_fixing_paths(access, socket, one, two)
         finally:
             # Valid again, or the next run would find nothing new.
             await save(one, "home")
             await save(two, "home")
+
+
+async def _check_fixing_paths(access: str, socket, one: str, two: str) -> None:
+    """Preview, stamp and write, on the two dashboards of `run_checkup`.
+
+    `one` gets two views and `two` a single one: only the first loses the
+    undo of its older changes.
+    """
+
+    def home(text: str) -> dict:
+        return {"title": "Home", "cards": [{"type": "markdown", "content": text}]}
+
+    async def save(key: str, *views: dict) -> None:
+        await socket.call(
+            "lovelace/config/save", url_path=key, config={"views": list(views)}
+        )
+
+    async def config(key: str) -> dict:
+        return await socket.call("lovelace/config", url_path=key)
+
+    async def fix(*fixes: dict, **more) -> dict:
+        return await socket.call(
+            "dashboard_history/fix_paths", fixes=list(fixes), **more
+        )
+
+    async def hide(key: str, hidden: bool) -> dict:
+        return await socket.call(
+            "dashboard_history/hide_hints", dashboard=key, what="hints", hidden=hidden
+        )
+
+    async def notice() -> dict:
+        listed = await socket.call("repairs/list_issues")
+        for entry in listed["issues"]:
+            if entry["issue_id"] == "dashboard_hints":
+                return entry.get("translation_placeholders") or {}
+        return {}
+
+    def of(answer: dict, key: str) -> dict:
+        return next((d for d in answer["dashboards"] if d["key"] == key), {})
+
+    first = {
+        "dashboard": one,
+        "views": [{"view": 0, "path": "home"}, {"view": 1, "path": "home-2"}],
+    }
+    second = {"dashboard": two, "views": [{"view": 0, "path": "home"}]}
+
+    await save(one, home("# one"), home("# two"))
+    await save(two, home("# one"))
+    before = await config(one)
+
+    found = of(await socket.call("dashboard_history/checkup"), one)
+    hints = found.get("hints", [])
+    check(
+        "the check names view, suggestion and editor link",
+        [h["suggestion"] for h in hints] == ["home", "home-2"]
+        and [h["view"] for h in hints] == [0, 1]
+        and hints[0]["edit_url"] == f"/{one}/0?edit=1",
+        str(found),
+    )
+
+    shown = await fix(first, second)
+    check(
+        "a preview writes nothing",
+        shown["applied"] is False
+        and bool(of(shown, one)["diff"])
+        and await config(one) == before,
+    )
+    check(
+        "the preview warns only where undo is lost",
+        of(shown, one)["costs_undo"] is True and of(shown, two)["costs_undo"] is False,
+    )
+
+    refused = await fix(first, confirm=True)
+    check(
+        "a confirmation without a stamp is refused",
+        refused["applied"] is False
+        and bool(refused.get("error"))
+        and await config(one) == before,
+        str(refused),
+    )
+
+    stamp = of(shown, one)["stamp"]
+    other = {
+        "dashboard": one,
+        "views": [{"view": 0, "path": "start"}, {"view": 1, "path": "home-2"}],
+        "stamp": stamp,
+    }
+    refused = await fix(other, confirm=True)
+    check(
+        "a stamp does not cover other paths",
+        refused["applied"] is False
+        and bool(of(refused, one)["error"])
+        and await config(one) == before,
+        str(refused),
+    )
+
+    invalid = of(await fix({**second, "views": [{"view": 0, "path": "a b"}]}), two)
+    check(
+        "an invalid path is refused by the server",
+        bool(invalid["error"]) and invalid["stamp"] is None and invalid["diff"] == "",
+        str(invalid),
+    )
+
+    refused = ""
+    try:
+        await socket.call(
+            "call_service", domain="dashboard_history", service="fix_paths",
+            service_data={"fixes": [first], "confirm": True}, return_response=True,
+        )
+    except RuntimeError as err:
+        refused = str(err)
+    check(
+        "the service raises where nothing was fixed",
+        "service_validation_error" in refused,
+        refused,
+    )
+
+    # The events of the saves above are out before anybody listens.
+    seen = (await _wait_until_recorded(socket, two))[0]["revision"]
+    changed = [home("# one"), home("# two"), home("# added meanwhile")]
+    async with Socket(access) as ear:
+        await ear.call("subscribe_events", event_type="lovelace_updated")
+        await save(one, *changed)
+        done = await fix(
+            {**first, "stamp": stamp},
+            {**second, "stamp": of(shown, two)["stamp"]},
+            confirm=True,
+        )
+        saves = 0
+        while event := await ear.wait_for_event("lovelace_updated", 3):
+            saves += event["data"].get("url_path") == two
+    check(
+        "a dashboard changed meanwhile is left alone, the other is fixed",
+        bool(of(done, one)["error"])
+        and (await config(one))["views"] == changed
+        and of(done, two)["applied"] is True
+        and (await config(two))["views"][0].get("path") == "home",
+        str(done),
+    )
+    moved = await _wait_for_new_state(socket, two, seen, RECORDING_WAIT)
+    check(
+        "one fix is one save",
+        saves == 1 and moved[0]["revision"] != seen and moved[0]["same_as_now"],
+        f"{saves} events",
+    )
+
+    await save(two, home("# one"))
+    try:
+        answer = await hide(one, True)
+        offered = await socket.call("dashboard_history/fix_paths", fixes=None)
+        keys = [d["key"] for d in offered["dashboards"]]
+        told = (await notice()).get("dashboards", "").split(", ")
+        check(
+            "a hidden dashboard is skipped by fix all",
+            of(answer, one).get("hidden") is True
+            and one not in keys
+            and two in keys
+            and "Checkup One" not in told
+            and "Checkup Two" in told,
+            f"{keys} {told}",
+        )
+    finally:
+        answer = await hide(one, False)
+
+    hidden = []
+    try:
+        for entry in answer["dashboards"]:
+            if entry["key"] not in (one, two) and not entry["hidden"]:
+                hidden.append(entry["key"])
+                await hide(entry["key"], True)
+        offered = await socket.call("dashboard_history/fix_paths")
+        left = {d["key"] for d in offered["dashboards"]}
+        listed = await notice()
+        # Nothing is confirmed unless it is about the own two only.
+        if left == {one, two}:
+            await fix(
+                *(
+                    {
+                        "dashboard": d["key"],
+                        "views": [
+                            {"view": v["view"], "path": v["chosen"]} for v in d["views"]
+                        ],
+                        "stamp": d["stamp"],
+                    }
+                    for d in offered["dashboards"]
+                ),
+                confirm=True,
+            )
+        check(
+            "the notice goes when nothing visible is left",
+            left == {one, two} and bool(listed) and await notice() == {},
+            f"{left} {await notice()}",
+        )
+    finally:
+        for key in hidden:
+            await hide(key, False)
 
 
 async def run_milestones(access: str) -> None:

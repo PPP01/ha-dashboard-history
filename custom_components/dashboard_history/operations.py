@@ -14,6 +14,7 @@ import asyncio
 import difflib
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -30,6 +31,7 @@ from .analyze import (
     same_config,
 )
 from . import versions as versioning
+from .checkup import apply_paths, costs_undo, edit_url, find_hints, stamp
 from .const import DOMAIN, EVENT_FORGET_PROGRESS
 from .keys import is_absent, is_live
 from .restore import apply_undo, park, parked_label, parks, reinsert
@@ -39,6 +41,8 @@ from .snapshot import (
     async_get_config,
     async_known_keys,
     async_save_config,
+    async_save_if_unchanged,
+    async_survey,
 )
 from .store import HistoryStore, StaleCursorError, Version, _FORGET_RACE_RETRIES
 from .yaml_io import dump, load_state
@@ -53,6 +57,11 @@ _UNEXPECTED_PARKING = (
     "section of a view) no longer matches what was shown - either the "
     "dashboard changed since the preview, or parking was not allowed for "
     "this call - so nothing was written"
+)
+
+_NO_CONFIGURATION = "there is no dashboard here with a stored configuration"
+_CHANGED_SINCE_PREVIEW = (
+    "the dashboard changed since the preview, so nothing was written"
 )
 
 
@@ -1803,3 +1812,190 @@ async def async_forget(
         removed,
     )
     return {"applied": True, "removed": removed, **facts}
+
+
+async def async_checkup(hass: HomeAssistant, store: HistoryStore) -> dict:
+    """Every dashboard with views that undo cannot rely on, checked now."""
+    return await hass.data[DOMAIN]["monitor"].async_check()
+
+
+async def async_hide_hints(
+    hass: HomeAssistant, store: HistoryStore, key: str, what: str, hidden: bool
+) -> dict:
+    """Hide or show what the check says about one dashboard.
+
+    No `confirm`: no dashboard changes, and it can be taken back.
+    """
+    await hass.data[DOMAIN]["monitor"].async_hide(key, what, hidden)
+    return await async_checkup(hass, store)
+
+
+async def async_fix_paths(
+    hass: HomeAssistant,
+    store: HistoryStore,
+    fixes: list[dict] | None = None,
+    confirm: bool = False,
+) -> dict:
+    """Give views the URL paths undo needs to recognise them.
+
+    The confirmation has to hand back the `stamp` of each dashboard's
+    preview. It covers the dashboard and the chosen paths, so nothing is
+    written that nobody saw - and an automation cannot confirm blindly.
+
+    Dashboards are written one after the other, each completely or not at
+    all, and one that fails does not stop the rest.
+    """
+    if fixes is None and not confirm:
+        checked = await async_checkup(hass, store)
+        if not checked["checked"]:
+            return {"applied": False, "error": "the dashboards could not be checked"}
+        fixes = _suggested_fixes(checked)
+    elif error := _unusable_fixes(fixes, confirm):
+        return {"applied": False, "error": error}
+
+    titles = {state.key: state.title for state in await async_survey(hass) or []}
+    handle = _async_write_fix if confirm else _async_preview_fix
+    dashboards = []
+    for fix in fixes:
+        key = fix["dashboard"]
+        try:
+            result = await handle(hass, store, fix)
+        except Exception as err:  # noqa: BLE001 - the others still get their turn
+            _LOGGER.exception("Could not fix the URL paths of %s", key)
+            result = _failed_fix(confirm, str(err) or type(err).__name__)
+        dashboards.append({"key": key, "title": titles.get(key, key), **result})
+    if not confirm:
+        return {"applied": False, "dashboards": dashboards}
+    return await _async_fix_summary(hass, dashboards)
+
+
+def _suggested_fixes(checked: dict) -> list[dict]:
+    """Every suggestion of a check, except for hidden dashboards."""
+    return [
+        {
+            "dashboard": entry["key"],
+            "views": [
+                {"view": hint["view"], "path": hint["suggestion"]}
+                for hint in entry["hints"]
+            ],
+        }
+        for entry in checked["dashboards"]
+        if not entry["hidden"]
+    ]
+
+
+def _unusable_fixes(fixes: list[dict] | None, confirm: bool) -> str | None:
+    """Why this request cannot be carried out as a whole, or None."""
+    if not fixes:
+        return "name the dashboards and views to fix"
+    if len({fix["dashboard"] for fix in fixes}) < len(fixes):
+        return "a dashboard is named more than once"
+    for fix in fixes:
+        views = [chosen["view"] for chosen in fix["views"]]
+        if not views:
+            return f"no view is named for {fix['dashboard']}"
+        if len(set(views)) < len(views):
+            return f"a view of {fix['dashboard']} is named more than once"
+        if confirm and not fix.get("stamp"):
+            return (
+                f"the stamp from the preview is missing for {fix['dashboard']}, "
+                "so nothing was written"
+            )
+    return None
+
+
+def _failed_fix(confirm: bool, error: str) -> dict:
+    """One dashboard's part of the answer when it cannot be fixed."""
+    if confirm:
+        return {"applied": False, "error": error}
+    return {
+        "stamp": None, "costs_undo": False, "views": [], "diff": "", "error": error,
+    }
+
+
+def _path_fix(
+    key: str, live: dict, chosen: list[dict]
+) -> tuple[dict, dict | None, str | None]:
+    """The preview of one dashboard, its corrected copy and its live text.
+
+    All of it in one executor job, for the preview and for the write.
+    """
+    paths = {view["view"]: view["path"] for view in chosen}
+    views = [
+        {**asdict(hint), "edit_url": edit_url(key, hint), "chosen": paths[hint.view]}
+        for hint in find_hints(live)
+        if hint.view in paths
+    ]
+    try:
+        fixed = apply_paths(live, paths)
+    except ValueError as err:
+        return {**_failed_fix(False, str(err)), "views": views}, None, None
+    diff, _, live_text = _preview(live, fixed, key)
+    shown = {
+        "stamp": stamp(live, paths),
+        "costs_undo": costs_undo(live, paths),
+        "views": views,
+        "diff": diff,
+        "error": None,
+    }
+    return shown, fixed, live_text
+
+
+async def _async_preview_fix(
+    hass: HomeAssistant, store: HistoryStore, fix: dict
+) -> dict:
+    """What fixing one dashboard would do."""
+    key = fix["dashboard"]
+    live = await async_get_config(hass, key)
+    if live is None:
+        return _failed_fix(False, _NO_CONFIGURATION)
+    shown, _, _ = await hass.async_add_executor_job(_path_fix, key, live, fix["views"])
+    return shown
+
+
+async def _async_write_fix(
+    hass: HomeAssistant, store: HistoryStore, fix: dict
+) -> dict:
+    """Fix one dashboard, if it is still the one the preview showed.
+
+    Compared twice: by stamp against the preview, and once more by the
+    save itself, because recording the live state takes time in which
+    somebody else may save.
+    """
+    key = fix["dashboard"]
+    # Kept as the object it is: the save below compares by identity.
+    live = await async_get_config(hass, key)
+    if live is None:
+        return _failed_fix(True, _NO_CONFIGURATION)
+    shown, fixed, live_text = await hass.async_add_executor_job(
+        _path_fix, key, live, fix["views"]
+    )
+    if shown["stamp"] != fix["stamp"]:
+        # Also where the paths no longer fit: the preview had a stamp, so
+        # they did when it was made.
+        return _failed_fix(True, _CHANGED_SINCE_PREVIEW)
+    if await _keep_the_live_state(hass, store, key, live_text) is not None:
+        # No override as for a restore: a fix is never that urgent.
+        return _failed_fix(
+            True,
+            "what is on the dashboard now could not be recorded first, "
+            "so nothing was written",
+        )
+    if not await async_save_if_unchanged(hass, key, live, fixed):
+        return _failed_fix(True, _CHANGED_SINCE_PREVIEW)
+    return {"applied": True, "error": None}
+
+
+async def _async_fix_summary(hass: HomeAssistant, dashboards: list[dict]) -> dict:
+    """The answer after writing, with the repair issue brought up to date."""
+    try:
+        await hass.data[DOMAIN]["monitor"].async_check()
+    except Exception:  # noqa: BLE001 - what was written stays written
+        _LOGGER.exception("Could not check the dashboards after fixing them")
+    if any(entry["applied"] for entry in dashboards):
+        return {"applied": True, "dashboards": dashboards}
+    return {
+        "applied": False,
+        "dashboards": dashboards,
+        "error": "; ".join(f"{d['title']}: {d['error']}" for d in dashboards),
+    }

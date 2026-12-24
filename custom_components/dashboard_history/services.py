@@ -38,7 +38,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
 
 from . import operations
-from .const import DOMAIN, KEEP_AS_VERSION
+from .const import DOMAIN, FIXES, KEEP_AS_VERSION
 from .snapshot import async_get_all_configs
 from .store import HistoryStore
 
@@ -304,6 +304,32 @@ def async_register(hass: HomeAssistant) -> None:
             vol.Optional("confirm", default=False): bool,
         })),
         ("versions", versions, vol.Schema({vol.Optional("dashboard"): cv.string})),
+    ]
+    for name, handler, schema in registrations:
+        async_register_admin_service(
+            hass, DOMAIN, name, _served(handler), schema=schema,
+            supports_response=SupportsResponse.ONLY,
+        )
+
+
+@callback
+def async_register_checkup(hass: HomeAssistant) -> None:
+    """Register the services of the dashboard check. Once, as above."""
+
+    async def checkup(call: ServiceCall) -> dict:
+        return await operations.async_checkup(hass, _loaded_store(hass))
+
+    async def fix_paths(call: ServiceCall) -> dict:
+        return await operations.async_fix_paths(
+            hass, _loaded_store(hass), call.data.get("fixes"), call.data["confirm"]
+        )
+
+    registrations = [
+        ("checkup", checkup, vol.Schema({})),
+        ("fix_paths", fix_paths, vol.Schema({
+            vol.Optional("fixes"): FIXES,
+            vol.Optional("confirm", default=False): bool,
+        })),
     ]
     for name, handler, schema in registrations:
         async_register_admin_service(

@@ -39,6 +39,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hears that it is not loaded, rather than that no such action exists.
     """
     services.async_register(hass)
+    services.async_register_checkup(hass)
     websocket_api.async_register(hass)
     await panel.async_serve(hass)
     return True

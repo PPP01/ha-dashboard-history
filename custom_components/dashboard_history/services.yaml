@@ -445,3 +445,40 @@ versions:
       example: my-dashboard
       selector:
         text:
+
+checkup:
+  name: Check dashboards
+  description: >-
+    Find views that undo cannot reliably recognise, because they have no
+    URL path or share one with another view. Each comes with a suggested
+    path and a link to the editor. Also lists the dashboards that are not
+    recorded, and why. Changes no dashboard.
+
+fix_paths:
+  name: Fix URL paths
+  description: >-
+    Give the views found by the dashboard check a URL path. Without
+    confirm, you get the change for each dashboard and a `stamp`, and
+    nothing is written. To write, send the same fixes again with confirm
+    and the `stamp` from the preview: only exactly those paths are
+    written, and only if the dashboard has not changed since. In a
+    dashboard with several views, older changes can then no longer be
+    undone one by one; `costs_undo` in the preview says where.
+  fields:
+    fixes:
+      description: >-
+        The dashboards to fix, each with its views and their new paths.
+        A view is given by its position, counted from 0. Leave this out
+        to preview the suggestions for every dashboard that is not
+        hidden. Required with confirm, then with the `stamp` of each
+        dashboard.
+      example: >-
+        [{"dashboard": "my-dashboard", "views": [{"view": 0, "path":
+        "home"}], "stamp": "the stamp from the preview"}]
+      selector:
+        object:
+    confirm:
+      description: Without this, nothing is written.
+      default: false
+      selector:
+        boolean:

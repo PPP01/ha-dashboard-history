@@ -34,6 +34,24 @@ KEEP_AS_VERSION = vol.Any(
     ),
 )
 
+# The shape of `fixes` for `fix_paths`, stated once for the same reason.
+# None stands for every dashboard that is not hidden. Whether a path is
+# valid is answered by operations, beside the dashboard it belongs to.
+FIXES = vol.Any(
+    None,
+    [
+        vol.Schema(
+            {
+                vol.Required("dashboard"): str,
+                vol.Required("views"): [
+                    vol.Schema({vol.Required("view"): int, vol.Required("path"): str})
+                ],
+                vol.Optional("stamp"): str,
+            }
+        )
+    ],
+)
+
 # Home Assistant fires this when a dashboard configuration is saved.
 EVENT_LOVELACE_UPDATED = "lovelace_updated"
 
