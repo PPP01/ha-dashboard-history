@@ -55,6 +55,18 @@ REPO_DIRNAME = re.search(
     ).read_text(encoding="utf-8"),
     re.M,
 ).group(1)
+CHECKUP_DELAY = int(
+    re.search(
+        r"^CHECKUP_DELAY = (\d+)",
+        (
+            pathlib.Path(__file__).resolve().parents[2]
+            / "custom_components"
+            / "dashboard_history"
+            / "const.py"
+        ).read_text(encoding="utf-8"),
+        re.M,
+    ).group(1)
+)
 CONFIG = pathlib.Path(
     os.environ.get(
         "HA_TEST_CONFIG",
@@ -4127,6 +4139,107 @@ async def run_refusals(access: str) -> None:
         )
 
 
+async def run_checkup(access: str) -> None:
+    """The repair issue about views that undo cannot rely on.
+
+    Other dashboards on the bench have such views too, so the issue may
+    be there before this starts. Only the own titles are looked for,
+    never the total.
+    """
+    one, two, gone = "dh-checkup", "dh-checkup-two", "dh-checkup-gone"
+    titles = {one: "Checkup One", two: "Checkup Two", gone: "Checkup Gone"}
+
+    async with Socket(access) as socket:
+
+        async def save(key: str, path: str | None, cards: int = 1) -> None:
+            view = {
+                "title": "Home",
+                "cards": [
+                    {"type": "markdown", "content": f"# {n}"} for n in range(cards)
+                ],
+            }
+            if path:
+                view["path"] = path
+            await socket.call(
+                "lovelace/config/save", url_path=key, config={"views": [view]}
+            )
+
+        async def issue() -> dict:
+            # The check has to have run, also where it changes nothing.
+            await asyncio.sleep(CHECKUP_DELAY + 2)
+            listed = await socket.call("repairs/list_issues")
+            for entry in listed["issues"]:
+                if (entry["domain"], entry["issue_id"]) == (
+                    "dashboard_history", "dashboard_hints",
+                ):
+                    return entry
+            return {}
+
+        def names(entry: dict, key: str) -> bool:
+            placeholders = entry.get("translation_placeholders") or {}
+            return titles[key] in placeholders.get("dashboards", "").split(", ")
+
+        listed = (await socket.call("lovelace/dashboards/list")) or []
+        there = {entry.get("url_path") for entry in listed}
+        for key, title in titles.items():
+            if key not in there:
+                await socket.call(
+                    "lovelace/dashboards/create", url_path=key, title=title
+                )
+        await save(one, "home")
+        await save(two, "home")
+        before = await issue()
+
+        try:
+            await save(one, None)
+            found = await issue()
+            check(
+                "a view without a path raises the checkup issue",
+                not names(before, one) and names(found, one),
+                str(found.get("translation_placeholders")),
+            )
+
+            if found:
+                await socket.call(
+                    "repairs/ignore_issue",
+                    domain="dashboard_history", issue_id="dashboard_hints", ignore=True,
+                )
+            await save(one, None, cards=2)
+            found = await issue()
+            check(
+                "an ignored notice stays ignored on an unrelated save",
+                found.get("ignored") is True,
+                str(found),
+            )
+
+            await save(two, None)
+            found = await issue()
+            check(
+                "and returns for a new dashboard",
+                found.get("ignored") is False and names(found, two),
+                str(found),
+            )
+
+            await save(gone, None)
+            shown = names(await issue(), gone)
+            listed = (await socket.call("lovelace/dashboards/list")) or []
+            for entry in listed:
+                if entry.get("url_path") == gone:
+                    await socket.call(
+                        "lovelace/dashboards/delete", dashboard_id=entry["id"]
+                    )
+            found = await issue()
+            check(
+                "a deleted dashboard leaves the notice",
+                shown and not names(found, gone),
+                f"shown={shown} {found.get('translation_placeholders')}",
+            )
+        finally:
+            # Valid again, or the next run would find nothing new.
+            await save(one, "home")
+            await save(two, "home")
+
+
 async def run_milestones(access: str) -> None:
     """The versions nobody asked for.
 
@@ -5146,6 +5259,8 @@ if __name__ == "__main__":
     asyncio.run(run_unloaded(access))
     print("\n  -- Ein Dienst, der scheitert, sagt es als Fehler --")
     asyncio.run(run_refusals(access))
+    print("\n  -- Die Eignungspruefung --")
+    asyncio.run(run_checkup(access))
     print("\n  -- Lebenszyklus eines Dashboards: anlegen, umbenennen, löschen, zurückholen --")
     asyncio.run(run_lifecycle(access))
     print("\n  -- Endgueltiges Loeschen --")

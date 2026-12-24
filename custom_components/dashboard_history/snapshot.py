@@ -13,6 +13,7 @@ form, and fall back to reading the storage files if neither is present.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.components.lovelace.const import ConfigNotFound
@@ -40,6 +41,15 @@ _DASHBOARD_LIST_COMMAND = "lovelace/dashboards/list"
 # against a running installation, and a wrong import would break setup.
 MODE_STORAGE = "storage"
 
+
+@dataclass(frozen=True)
+class DashboardState:
+    """One dashboard as the dashboard check sees it."""
+
+    key: str
+    title: str
+    status: str  # "ok", "yaml", "never_saved" or "failed"
+    config: dict | None  # only with "ok"
 
 
 def dashboard_key(url_path: str | None) -> str:
@@ -87,6 +97,44 @@ async def async_get_all_configs(hass: HomeAssistant) -> dict[str, dict]:
         if isinstance(config, dict):
             result[dashboard_key(url_path)] = config
     return result
+
+
+async def async_survey(hass: HomeAssistant) -> list[DashboardState] | None:
+    """Every dashboard there is, including those without a configuration.
+
+    None when the question cannot be answered at all, which is not the
+    same as "no dashboards". See `async_known_keys`.
+    """
+    dashboards = _lovelace_dashboards(hass)
+    if dashboards is None:
+        return None
+    # Copied, because a dashboard may come or go while one is loaded.
+    return [
+        await _async_state_of(url_path, dashboard)
+        for url_path, dashboard in list(dashboards.items())
+    ]
+
+
+async def _async_state_of(url_path: str | None, dashboard: Any) -> DashboardState:
+    """Load one dashboard and say how that went."""
+    key = dashboard_key(url_path)
+    item = getattr(dashboard, "config", None)
+    # The default dashboard has no registry entry of its own.
+    title = item.get("title") if isinstance(item, dict) else None
+    title = title or ("Overview" if key == DEFAULT_DASHBOARD_KEY else key)
+    if getattr(dashboard, "mode", MODE_STORAGE) != MODE_STORAGE:
+        return DashboardState(key, title, "yaml", None)
+    try:
+        config = await dashboard.async_load(False)
+    except ConfigNotFound:
+        return DashboardState(key, title, "never_saved", None)
+    except Exception:  # noqa: BLE001 - a single bad dashboard must not stop the rest
+        _LOGGER.exception("Could not load dashboard %s", url_path)
+        return DashboardState(key, title, "failed", None)
+    if not isinstance(config, dict):
+        _LOGGER.error("Dashboard %s has no readable configuration", url_path)
+        return DashboardState(key, title, "failed", None)
+    return DashboardState(key, title, "ok", config)
 
 
 async def async_known_keys(hass: HomeAssistant) -> set[str] | None:

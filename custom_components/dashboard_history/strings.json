@@ -28,6 +28,10 @@
     "recording_failed": {
       "title": "Dashboard changes are not being recorded",
       "description": "The current state of these dashboards could not be written to the history: {dashboards}.\n\nCheck that the disk is not full and that Home Assistant may write to {path}. The Home Assistant log names the exact reason (\"Could not record dashboard\").\n\nOnce that is fixed, save the dashboard again. If the Dashboard History panel already lists it, you can choose **Record it now** there instead. This message then disappears by itself."
+    },
+    "dashboard_hints": {
+      "title": "Some dashboards can be set up better for undo",
+      "description": "Hints found: {count}, in these dashboards: {dashboards}.\n\nViews without a URL path of their own are only known by their position. Once views are moved, added or deleted, Dashboard History can no longer take back single changes there.\n\nOpen the Dashboard History panel and choose **Dashboard check** to fix this or to hide a dashboard. Your dashboards themselves work fine, and this message disappears once nothing is left."
     }
   },
   "entity": {

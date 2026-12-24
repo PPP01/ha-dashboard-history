@@ -12,7 +12,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
-from . import panel, services, websocket_api
+from . import monitor, panel, services, websocket_api
 from .capture import HistoryCapture
 from .const import (
     DOMAIN,
@@ -23,6 +23,7 @@ from .const import (
 )
 from .coordinator import MeasurementCoordinator
 from .milestones import Milestones
+from .monitor import CheckupMonitor
 from .store import ForgetRaceError, HistoryStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,11 +59,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     capture = HistoryCapture(hass, store)
     milestones = Milestones(hass, store, entry)
     coordinator = MeasurementCoordinator(hass, entry, store)
+    checkup = CheckupMonitor(hass)
     hass.data[DOMAIN] = {
         "store": store,
         "capture": capture,
         "milestones": milestones,
         "coordinator": coordinator,
+        "monitor": checkup,
     }
 
     # Registered before the recording starts, on purpose: if the repository
@@ -118,7 +121,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # working tree exactly so that an interrupted run repairs itself.
     entry.async_create_background_task(
         hass,
-        _async_open(hass, entry, store, capture, milestones, coordinator, started),
+        _async_open(
+            hass, entry, store, capture, milestones, coordinator, checkup, started
+        ),
         f"{DOMAIN} opening pass",
     )
 
@@ -133,6 +138,7 @@ async def _async_open(
     capture: HistoryCapture,
     milestones: Milestones,
     coordinator: MeasurementCoordinator,
+    checkup: CheckupMonitor,
     started: float | None,
 ) -> None:
     """The opening pass and the first versions, off the start.
@@ -168,6 +174,13 @@ async def _async_open(
     else:
         if started is not None:
             await _async_time_the_start(hass, store, coordinator, started)
+
+    # Its own guard too: the check asks Home Assistant, not the history,
+    # so it is worth running even when the recording failed.
+    try:
+        await checkup.async_start()
+    except Exception:  # noqa: BLE001
+        _LOGGER.exception("Dashboard History could not check the dashboards")
 
     # Its own guard, separate from the recorder's: a repository that
     # could not be created leaves nothing to mark, but a recorder that
@@ -275,15 +288,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     data = hass.data.pop(DOMAIN, None)
     if data and (milestones := data.get("milestones")) is not None:
         milestones.async_disarm()
+    if data and (checkup := data.get("monitor")) is not None:
+        await checkup.async_stop()
     if data and (capture := data.get("capture")) is not None:
         await capture.async_stop()
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Take the repair issue along when the integration is removed.
+    """Take the repair issues along when the integration is removed.
 
     Here and not on unload: a reload would otherwise bring back an issue
     the user has chosen to ignore.
     """
     ir.async_delete_issue(hass, DOMAIN, ISSUE_RECORDING_FAILED)
+    await monitor.async_forget(hass)

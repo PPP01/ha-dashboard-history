@@ -42,6 +42,13 @@ def test_the_repair_issue_has_words():
     assert "{path}" in issue["description"]
 
 
+def test_the_checkup_issue_has_words():
+    issue = _strings()["issues"]["dashboard_hints"]
+    assert issue["title"]
+    assert "{count}" in issue["description"]
+    assert "{dashboards}" in issue["description"]
+
+
 def test_the_options_step_has_words():
     # Without them the switch appears in the interface as the bare word
     # "daily_versions", and hassfest - which HACS runs on a published

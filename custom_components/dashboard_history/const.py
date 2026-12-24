@@ -70,6 +70,13 @@ EVENT_HISTORY_UPDATED = "dashboard_history_updated"
 # written. Its words are in strings.json, under this name.
 ISSUE_RECORDING_FAILED = "recording_failed"
 
+# The repair issue naming dashboards the dashboard check has hints about.
+ISSUE_CHECKUP = "dashboard_hints"
+
+# Seconds to wait before checking the dashboards after a change. Long
+# enough to collapse a burst of saves into one check.
+CHECKUP_DELAY = 2
+
 # How far `forget` has got. Its own event rather than a field on the one
 # above, because that one means "the history grew, go and read it again"
 # and every listener acts on it - while this one means "still working,

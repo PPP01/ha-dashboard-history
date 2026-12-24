@@ -8,7 +8,8 @@ The same third way as `run_day_marks.py`, and for the same reason:
 `pytest` cannot import `capture.py`, and `run_checks.py` cannot stop a
 running instance exactly between two writes of one pass. This runs the
 real recorder against a real repository and fakes what Home Assistant
-would hand it: the dashboards, the bus and the issue registry.
+would hand it: the dashboards, the bus and the issue registry. The
+dashboard check is held at its survey in the same way.
 
 Nothing here touches the instance in the container; the repositories are
 temporary folders.
@@ -27,6 +28,8 @@ from types import SimpleNamespace
 sys.path.insert(0, "/config")
 
 from custom_components.dashboard_history import capture as recording  # noqa: E402
+from custom_components.dashboard_history import monitor as checking  # noqa: E402
+from custom_components.dashboard_history.snapshot import DashboardState  # noqa: E402
 from custom_components.dashboard_history.store import HistoryStore  # noqa: E402
 
 _passed: list[str] = []
@@ -126,6 +129,96 @@ async def interrupted(where: Path):
     return store, old, running
 
 
+class Memory:
+    """Stands in for the `Store` and counts what is written to it."""
+
+    def __init__(self) -> None:
+        self.saved: list[dict] = []
+
+    async def async_load(self):
+        return self.saved[-1] if self.saved else None
+
+    async def async_save(self, data: dict) -> None:
+        self.saved.append(data)
+
+
+async def held_check(root: Path):
+    """A check held at its survey, with one dashboard that has a hint."""
+    reached, release = asyncio.Event(), asyncio.Event()
+
+    async def _survey(_hass):
+        reached.set()
+        await release.wait()
+        return [DashboardState("a", "A", "ok", titled("Home"))]
+
+    checking.async_survey = _survey
+    checking.Store = lambda *_a: Memory()
+    hass = Hass(root)
+    monitor = checking.CheckupMonitor(hass)
+    running = asyncio.create_task(monitor.async_check())
+    await asyncio.wait_for(reached.wait(), 20)
+    return hass, monitor, running, release
+
+
+async def run_check_under_way(root: Path) -> None:
+    raised: list[str] = []
+    checking.ir = SimpleNamespace(
+        async_create_issue=lambda _hass, _domain, issue, **_k: raised.append(issue),
+        async_delete_issue=lambda _hass, _domain, issue: (
+            raised.remove(issue) if issue in raised else None
+        ),
+        IssueSeverity=SimpleNamespace(WARNING="warning"),
+    )
+
+    print("\n  -- Entladen, während die Eignungsprüfung läuft --")
+    hass, monitor, running, release = await held_check(root)
+    stopping = asyncio.create_task(monitor.async_stop())
+    await asyncio.sleep(0.1)
+    check("unloading waits for the check under way", not stopping.done())
+    release.set()
+    await stopping
+    check("and ends only after it", running.done())
+    answer = await running
+    check("which then says it checked nothing", answer["checked"] is False, str(answer))
+    check("no checkup issue is raised", raised == [], str(raised))
+    check("and nothing is stored", monitor._store.saved == [], str(monitor._store.saved))
+    await monitor.async_start()
+    check(
+        "a stopped check does not start again",
+        not hass.bus.listeners and raised == [] and monitor._store.saved == [],
+    )
+    try:
+        await monitor.async_hide("a", "hints", True)
+        refused = False
+    except checking.HomeAssistantError:
+        refused = True
+    check("and hides nothing any more", refused and monitor._store.saved == [])
+
+    print("\n  -- Ausblenden, während die Eignungsprüfung läuft --")
+    _, monitor, running, release = await held_check(root)
+    hiding = asyncio.create_task(monitor.async_hide("a", "hints", True))
+    await asyncio.sleep(0.1)
+    release.set()
+    await asyncio.gather(running, hiding)
+    check("the check reports the dashboard first", raised == ["dashboard_hints"])
+    check(
+        "a dashboard hidden during a check stays hidden",
+        monitor._store.saved[-1]["hidden"] == ["a"],
+        str(monitor._store.saved[-1]),
+    )
+    answer = await monitor.async_check()
+    check(
+        "the next check knows it and takes the issue back",
+        answer["dashboards"][0]["hidden"] is True and raised == [],
+        str(raised),
+    )
+    check(
+        "and nothing is written when nothing changed",
+        len(monitor._store.saved) == 2,
+        f"{len(monitor._store.saved)} writes",
+    )
+
+
 async def main() -> int:
     recording.async_get_all_configs = _configs
     recording.async_get_all_meta = _meta
@@ -214,6 +307,8 @@ async def main() -> int:
             store.list_dashboards() == ["a"],
             str(store.list_dashboards()),
         )
+
+        await run_check_under_way(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
