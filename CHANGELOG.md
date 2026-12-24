@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.13.0
+
+A new dashboard check finds views that undo cannot rely on, and can fix
+them after a preview.
 
 ### Dashboard check
 
@@ -19,6 +22,12 @@
   such.
 - Two new actions: `dashboard_history.checkup` and
   `dashboard_history.fix_paths`.
+
+### Fixed
+
+- Reloading or removing the integration now waits for a recording that
+  is still being written. An older state could otherwise end up on top of
+  a newer one, or the repair issue could come back after a removal.
 
 ## v0.12.0
 
