@@ -1522,9 +1522,19 @@ class DashboardHistoryPanel extends HTMLElement {
       () => this._call("fix_paths", { fixes: wanted, confirm: false }),
       stillHere,
     );
-    if (!stillHere() || !first) return;
+    if (!stillHere()) return;
+    if (!first) {
+      this._showBanner(); // `_guard` has drawn the reason
+      return;
+    }
     if (first.error) {
-      this._showError(first.error);
+      this._sayFix(first.error);
+      return;
+    }
+    if (!first.dashboards.length) {
+      // Fixed elsewhere since the overview was drawn, so that is stale too.
+      this._sayFix("There is nothing left to fix.");
+      await this._loadCheckup();
       return;
     }
     const dialog = this.shadowRoot.querySelector("dialog.fix");
@@ -1591,8 +1601,12 @@ class DashboardHistoryPanel extends HTMLElement {
     const paintAnswer = (answer) => {
       shown = answer.error ? null : answer;
       say(dialog.querySelector("[data-fix-failed]"), answer.error ?? "");
-      rows.forEach(({ key }, index) =>
-        paintResult(index, shown?.dashboards.find((d) => d.key === key)));
+      rows.forEach(({ key, views }, index) =>
+        // Without views it is never asked about again, so what the first
+        // answer said about it stays true.
+        paintResult(index, views.length
+          ? shown?.dashboards.find((d) => d.key === key)
+          : first.dashboards[index]));
       apply.disabled = !confirmable().length;
       say(note, apply.disabled ? "" : "Preview updated.");
     };
@@ -1651,22 +1665,33 @@ class DashboardHistoryPanel extends HTMLElement {
 
   /** Save what the fix dialog showed, and say what could not be saved. */
   async _writeFixes(fixes) {
-    const stillHere = () => this._view === "checkup";
     // Armed before the write, as in `_confirm`.
     const recorded = this._recorded();
     const armed = this._awaiting;
+    // Caught here and not by `_guard`, whose message the next action's
+    // `_guard` would wipe before it is said below.
+    let threw = "";
     const result = await this._guard(async () => {
-      const answer = await this._call("fix_paths", { fixes, confirm: true });
-      if (answer.applied) await recorded;
-      return answer;
-    }, stillHere);
+      try {
+        const answer = await this._call("fix_paths", { fixes, confirm: true });
+        if (answer.applied) await recorded;
+        return answer;
+      } catch (err) {
+        const why = describeError(err);
+        // The lost connection keeps its exact words: the reload on
+        // reconnect goes by them.
+        threw = why === CONNECTION_LOST_MESSAGE
+          ? why
+          : `Saving the URL paths failed: ${why}`;
+        return null;
+      }
+    });
     // Nothing written, nothing announced: a wait left standing would
     // swallow the next save made somewhere else.
     if (!result?.applied && this._awaiting === armed) {
       this._awaiting = null;
       armed?.();
     }
-    const threw = result ? "" : this._error;
     const failed = (result?.dashboards ?? [])
       .filter((d) => d.error)
       .map((d) => `${d.title}: ${d.error}`);
@@ -1676,11 +1701,34 @@ class DashboardHistoryPanel extends HTMLElement {
     const stale = await this._reloadAfterWrite(
       result?.applied ? "the URL paths were saved" : "nothing was saved",
     );
-    // Over the overview only, for the reason given at `_sayAbout`. After
-    // a call that threw, `stale` could claim something nobody knows.
-    if (stillHere())
-      this._error = threw || [said, stale].filter(Boolean).join("; ") || null;
-    this._render();
+    // After a call that threw, `stale` could claim something nobody knows.
+    this._sayFix(threw || [said, stale].filter(Boolean).join("; "));
+  }
+
+  /**
+   * Say how a fix went, wherever the person is by now.
+   *
+   * Unlike `_sayAbout`: these messages say what they are about, so they
+   * cannot be mistaken for one about the page they land on. Without a
+   * message, a banner there belongs to another action and stays.
+   */
+  _sayFix(message) {
+    if (!message) return;
+    this._showError(message);
+    this._showBanner();
+  }
+
+  /**
+   * Scroll to the banner, unless it is in sight already.
+   *
+   * The buttons of the overview sit far down the page, the banner at its
+   * top. The bar sticks to the window, so what is above its lower edge
+   * cannot be seen. Where nothing can be measured, it scrolls.
+   */
+  _showBanner() {
+    const box = (selector) =>
+      this.shadowRoot.querySelector(selector)?.getBoundingClientRect?.();
+    if (!(box(".banner")?.top >= box(".bar")?.bottom)) this._backToTheTop();
   }
 
   /**

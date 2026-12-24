@@ -10575,6 +10575,22 @@ const panel = () => {
     return new Promise((resolve, reject) => calls.push({ ...extra, resolve, reject }));
   };
   el._loadSidebar = async () => {};
+  // The page as it stands under a card far down: scrolled, with the bar
+  // stuck to the top of the window and the banner above it.
+  const place = (selector, top, bottom) => {
+    el.shadowRoot.querySelector(selector).getBoundingClientRect = () => ({ top, bottom });
+  };
+  const scrolledTo = (top) => { place(".bar", 0, 56); place(".banner", top, top + 50); };
+  scrolledTo(-800);
+  let scrolls = 0;
+  // What is painted at that moment: scrolling to a banner that is not
+  // there yet would help nobody.
+  let bannerSeen = false;
+  el.scrollIntoView = () => {
+    scrolls += 1;
+    bannerSeen = el.shadowRoot.innerHTML.includes('class="banner');
+  };
+  const view = () => ({ scrolls, bannerSeen });
   const dialog = el.shadowRoot.querySelector("dialog.fix");
   const body = dialog.querySelector("[data-fix-body]");
   const result = (index) => dialog.querySelector(`[data-fix-result="${index}"]`).innerHTML;
@@ -10585,7 +10601,7 @@ const panel = () => {
     type: "text", value, dataset: { dash: String(dash), number: String(view) } } });
   const tick = (dash, view, checked) => body._on.input({ target: {
     type: "checkbox", checked, dataset: { dash: String(dash), number: String(view) } } });
-  return { el, calls, dialog, body, result, reason, failed, locked, type, tick };
+  return { el, calls, dialog, body, result, reason, failed, locked, type, tick, view, scrolledTo };
 };
 // "Fix all", answered with everything there is.
 const opened = async (errors) => {
@@ -10720,6 +10736,7 @@ quick.calls[1].resolve({ applied: true, dashboards: [
   { key: "b", title: "Beta", applied: true, error: null },
 ] });
 await settle();
+const cleanView = quick.view();
 const early = { busy: quick.el._busy, error: quick.el._error, timers: waiting(3000) };
 
 // 8. Cancelled with the preview's timer running, and with it in flight.
@@ -10752,6 +10769,7 @@ const waited = partial.el._busy;
 partial.el._onRecorded({ data: { dashboards: ["a"] } });
 await settle();
 const partialError = partial.el._error;
+const partialView = partial.view();
 const none = await opened();
 none.dialog.close("apply");
 await settle();
@@ -10768,6 +10786,7 @@ dead.dialog.close("apply");
 await settle();
 dead.calls[1].reject(new Error("went away"));
 await settle();
+const threwView = dead.view();
 const writeThrew = { error: dead.el._error, busy: dead.el._busy, timers: waiting(3000) };
 
 // 10. Refused before any dialog, and a dashboard picked meanwhile.
@@ -10776,6 +10795,12 @@ early2.el._openFix(null);
 early2.calls[0].resolve({ applied: false, error: "nothing left" });
 await settle();
 const refusedFirst = { open: early2.dialog.open, error: early2.el._error };
+const refusedView = early2.view();
+const thrownFirst = panel();
+thrownFirst.el._openFix(null);
+thrownFirst.calls[0].reject(new Error("down"));
+await settle();
+const thrownFirstView = { ...thrownFirst.view(), error: thrownFirst.el._error };
 const moved = panel();
 moved.el._selected = "a";
 moved.el._openFix(null);
@@ -10784,12 +10809,97 @@ moved.calls[0].resolve(preview(all(), 1));
 await settle();
 const movedOn = moved.dialog.open;
 
+// 11. The overview is left while the write runs; the banner is in sight
+// there, or it is not.
+const away = async (settleWrite, top) => {
+  const p = await opened();
+  p.el._selected = "a";
+  p.dialog.close("apply");
+  await settle();
+  p.el._pick("a");
+  p.scrolledTo(top);
+  settleWrite(p.calls[1]);
+  await settle();
+  p.el._onRecorded({ data: { dashboards: ["a"] } });
+  await settle();
+  return { error: p.el._error, view: p.el._view, scrolls: p.view().scrolls };
+};
+const someFailed = (call) => call.resolve({ applied: true, dashboards: [
+  { key: "a", title: "Alpha", applied: true, error: null },
+  { key: "b", title: "Beta", applied: false, error: "it was changed" },
+] });
+const awayPartial = await away(someFailed, 70);
+const awayHidden = await away(someFailed, -300);
+const awayThrown = await away((call) => call.reject(new Error("went away")), 70);
+const otherBanner = await opened();
+otherBanner.dialog.close("apply");
+await settle();
+otherBanner.el._pick("a");
+await settle();
+otherBanner.el._error = "about something else";
+otherBanner.calls[1].resolve({ applied: true, dashboards: [] });
+await settle();
+otherBanner.el._onRecorded({ data: {} });
+await settle();
+const keptBanner = otherBanner.el._error;
+
+// 12. A dashboard without views keeps its reason through every edit.
+const gone = panel();
+gone.el._openFix(null);
+const withGone = preview(all(), 1, { a: "no such dashboard" });
+withGone.dashboards[0].views = [];
+gone.calls[0].resolve(withGone);
+await settle();
+gone.type(1, 1, "x");
+await fire(400);
+gone.calls[1].resolve(preview(gone.calls[1].fixes, 2));
+await settle();
+const goneAnswered = { reason: gone.reason(0), locked: gone.locked() };
+gone.type(1, 1, "y");
+await fire(400);
+gone.calls[2].reject(new Error("down"));
+await settle();
+const goneFailed = gone.reason(0);
+
+// 13. Nothing left to fix.
+const empty = panel();
+let checks = 0;
+const ask = empty.el._call;
+empty.el._call = (type, extra) => {
+  if (type === "checkup") checks += 1;
+  return ask(type, extra);
+};
+empty.el._openFix(null);
+empty.calls[0].resolve({ applied: false, dashboards: [] });
+await settle();
+const nothingLeft = {
+  open: empty.dialog.open, error: empty.el._error, checks, ...empty.view(),
+};
+
+// 14. A preview still out when the dialog is cancelled.
+const inFlight = await opened();
+inFlight.type(0, 0, "x");
+await fire(400);
+inFlight.dialog.close("cancel");
+await settle();
+const atCancel = [inFlight.result(0), inFlight.failed(), inFlight.locked()];
+inFlight.calls[1].resolve(preview(inFlight.calls[1].fixes, "LATE"));
+await settle();
+const afterCancel = {
+  painted: JSON.stringify([inFlight.result(0), inFlight.failed(), inFlight.locked()])
+    !== JSON.stringify(atCancel),
+  calls: inFlight.calls.length,
+};
+
 console.log(JSON.stringify({
   one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
   duringEdit, lateAnswer, afterLate, thrown, refused, recovered,
   oneError, allErrors, onlyGood, cleared, askedWithout, without, nothing,
   confirmedWithout, early, cancelled, left, afterEscape, waited, partialError,
   noneError, writeThrew, refusedFirst, movedOn,
+  cleanView, partialView, threwView, refusedView, thrownFirstView,
+  awayPartial, awayHidden, awayThrown, keptBanner, goneAnswered, goneFailed,
+  nothingLeft, afterCancel,
 }));
 """
 
@@ -10897,9 +11007,54 @@ def test_a_fix_that_wrote_nothing_waits_for_no_announcement(fix_dialog):
     assert "Beta: it was changed" in none["error"]
     # Nor may a later save be swallowed by a wait nobody needs.
     assert (none["busy"], none["timers"], none["stillWaiting"]) == (0, 0, False)
-    assert fix_dialog["writeThrew"] == {"error": "went away", "busy": 0, "timers": 0}
+    assert fix_dialog["writeThrew"] == {
+        "error": "Saving the URL paths failed: went away", "busy": 0, "timers": 0,
+    }
 
 
 def test_a_fix_nobody_waits_for_any_more_opens_no_dialog(fix_dialog):
     assert fix_dialog["refusedFirst"] == {"open": False, "error": "nothing left"}
     assert fix_dialog["movedOn"] is False
+
+
+def test_a_message_of_a_fix_is_brought_into_view(fix_dialog):
+    seen = {"scrolls": 1, "bannerSeen": True}
+    assert fix_dialog["partialView"] == seen
+    assert fix_dialog["threwView"] == seen
+    assert fix_dialog["refusedView"] == seen
+    assert fix_dialog["thrownFirstView"] == {**seen, "error": "down"}
+
+
+def test_a_clean_fix_leaves_the_page_where_it_is(fix_dialog):
+    assert fix_dialog["cleanView"]["scrolls"] == 0
+
+
+def test_a_failed_fix_is_said_after_the_overview_was_left(fix_dialog):
+    partial = fix_dialog["awayPartial"]
+    assert partial["view"] == "history"
+    assert "Beta: it was changed" in partial["error"]
+    assert partial["scrolls"] == 0
+    # Scrolled only where the banner would otherwise be out of sight.
+    assert fix_dialog["awayHidden"]["scrolls"] == 1
+    assert fix_dialog["awayThrown"]["error"] == "Saving the URL paths failed: went away"
+
+
+def test_a_clean_fix_leaves_a_banner_elsewhere_alone(fix_dialog):
+    assert fix_dialog["keptBanner"] == "about something else"
+
+
+def test_a_dashboard_without_views_keeps_its_first_error(fix_dialog):
+    assert fix_dialog["goneAnswered"] == {"reason": "no such dashboard", "locked": False}
+    assert fix_dialog["goneFailed"] == "no such dashboard"
+
+
+def test_nothing_left_to_fix_opens_no_dialog(fix_dialog):
+    assert fix_dialog["nothingLeft"] == {
+        "open": False, "error": "There is nothing left to fix.", "checks": 1,
+        "scrolls": 1, "bannerSeen": True,
+    }
+
+
+def test_a_preview_that_arrives_after_cancel_is_dropped(fix_dialog):
+    # Two calls: the first preview, and the one that came too late.
+    assert fix_dialog["afterCancel"] == {"painted": False, "calls": 2}
