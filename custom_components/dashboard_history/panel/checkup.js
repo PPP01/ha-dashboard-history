@@ -83,19 +83,26 @@ const entryCard = (entry, what, body) =>
      ${body}
    </div>`;
 
+const CHECKING = "Checking the dashboards…";
+const UNCHECKED = "The dashboards could not be checked right now.";
+const line = (text) => (text ? `<p class="empty muted">${text}</p>` : "");
+
 /**
- * The overview. `null` while the first answer is still out.
+ * The overview. `data` is the last answer, or null before the first one;
+ * `latest` says how the newest question went: "answered", "pending" or
+ * "failed". Only an answered one may say that all is well.
  *
  * `hiddenOpen` because a render replaces the fold, which would otherwise
  * shut under the hand that just pressed "Show again" in it.
  */
-export const renderCheckup = (data, hiddenOpen = false) => {
+export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => {
   const head = (action = "") =>
     `<div class="checkhead"><h2>Dashboard check</h2>${action}</div>
      <p class="muted">These settings decide whether single changes can be undone later. Your dashboards work either way.</p>`;
-  if (!data) return `${head()}<p class="empty muted">Checking the dashboards…</p>`;
+  const failedNow = latest === "failed";
+  if (!data) return head() + line(failedNow ? UNCHECKED : CHECKING);
   if (!data.checked)
-    return `${head()}<p class="empty muted">The dashboards could not be checked right now.</p>`;
+    return head() + line(latest === "pending" ? CHECKING : UNCHECKED);
 
   const total = hintCount(data);
   const fixAll = total
@@ -106,10 +113,17 @@ export const renderCheckup = (data, hiddenOpen = false) => {
     : "";
   // Said only about what was read, and not over hidden hints: a view
   // without a path is still one, however quiet it has been made.
-  const clean =
-    !data.failed.length && !data.dashboards.some((d) => d.hints.length)
-      ? '<p class="empty muted">Nothing to fix. Every view has a URL path of its own.</p>'
-      : "";
+  const allClear =
+    latest === "answered"
+    && !data.failed.length
+    && !data.dashboards.some((d) => d.hints.length);
+  // A failure is said above whatever an older answer still shows. An
+  // open question only where there would otherwise be a verdict, so the
+  // cards do not jump every time something is saved.
+  const status = line(
+    failedNow ? UNCHECKED
+      : latest === "pending" && !total ? CHECKING
+        : allClear ? "Nothing to fix. Every view has a URL path of its own." : "");
   const hinted = data.dashboards
     .filter((d) => !d.hidden && d.hints.length)
     .map((d) =>
@@ -135,5 +149,5 @@ export const renderCheckup = (data, hiddenOpen = false) => {
       .join("")}
        </details>`
     : "";
-  return head(fixAll) + failed + clean + hinted + unrecorded + fold;
+  return head(fixAll) + status + failed + hinted + unrecorded + fold;
 };

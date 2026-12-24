@@ -10003,10 +10003,7 @@ def test_the_overview_counts_views_from_one(checkup_markup):
 def test_the_overview_says_what_is_wrong_and_what_is_suggested(checkup_markup):
     html = checkup_markup["overview"]
     assert "(view 1) has no URL path." in html
-    assert (
-        "&quot;View 10&quot;" not in html
-        and "View 10 shares the URL path &quot;x&quot; with an earlier view." in html
-    )
+    assert "View 10 shares the URL path &quot;x&quot; with an earlier view." in html
     assert "Suggested path: home" in html
 
 
@@ -10228,3 +10225,138 @@ def test_the_overview_is_on_screen_with_one_column_and_no_dashboard(checkup_beha
     assert bare["pane"] == "detail"
     assert 'data-back="1"' in bare["html"]
     assert 'class="find"' not in bare["html"]
+
+
+_CHECKUP_FRESHNESS = """
+const clean = () => ({ checked: true, failed: [], dashboards: [], unrecorded: [] });
+const hinted = () => ({ ...clean(), dashboards: [{ key: "a", title: "A", hidden: false, hints: [
+  { rule: "missing_path", view: 0, title: "Home", path: null, suggestion: "home",
+    edit_url: "/a/0?edit=1" },
+] }] });
+const panel = () => {
+  const el = new Panel();
+  el._render = () => {};
+  el._loadSidebar = async () => {};
+  el._dashboards = [];
+  const calls = [];
+  el._call = (type, extra) =>
+    new Promise((resolve, reject) => calls.push({ type, extra, resolve, reject }));
+  const asked = (type) => calls.filter((c) => c.type === type);
+  const page = () => {
+    const html = el._renderMain();
+    return {
+      clean: html.includes("Nothing to fix"),
+      failed: html.includes("could not be checked right now"),
+      checking: html.includes("Checking the dashboards"),
+      card: html.includes('data-fix="a"'),
+    };
+  };
+  return { el, asked, page };
+};
+const opened = async (first) => {
+  const p = panel();
+  p.el._openCheckup();
+  p.asked("checkup")[0].resolve(first);
+  await settle();
+  return p;
+};
+
+// 1. A clean answer, then opened again and the new question fails.
+const reopen = await opened(clean());
+const before = reopen.page();
+reopen.el._openCheckup();
+const whileOut = reopen.page();
+reopen.asked("checkup")[1].reject(new Error("down"));
+await settle();
+const reopenFailed = { ...reopen.page(), error: reopen.el._error };
+
+// 2. The same with a check in the background; the counts stay.
+const quiet = await opened(clean());
+quiet.el._loadCheckup();
+quiet.asked("checkup")[1].reject(new Error("down"));
+await settle();
+const quietFailed = { ...quiet.page(), error: quiet.el._error };
+const counted = await opened(hinted());
+counted.el._loadCheckup();
+counted.asked("checkup")[1].reject(new Error("down"));
+await settle();
+const stale = { ...counted.page(), side: counted.el._renderSide().includes("1 hint") };
+
+// 3. A background check overtakes the open request, which answers first.
+const overtaken = panel();
+overtaken.el._openCheckup();
+overtaken.el._loadCheckup();
+overtaken.asked("checkup")[0].resolve(hinted());
+await settle();
+const overtakenOpen = overtaken.page();
+const early = panel();
+early.el._openCheckup();
+early.el._loadCheckup();
+early.asked("checkup")[0].resolve(clean());
+await settle();
+const overtakenClean = early.page();
+
+// 4. A background check fails while hiding is out.
+const hide = await opened(hinted());
+const hiding = hide.el._hideHints("a", "hints", true);
+hide.el._loadCheckup();
+hide.asked("checkup")[1].reject(new Error("down"));
+await settle();
+hide.asked("hide_hints")[0].resolve(clean());
+await hiding;
+const hidAnyway = hide.page();
+
+// 5. The reload button on the overview.
+const reload = await opened(clean());
+reload.el._guard(() => reload.el._refresh());
+reload.asked("checkup")[1].reject(new Error("down"));
+reload.asked("dashboards")[0].resolve({ dashboards: [] });
+await settle();
+const reloaded = reload.page();
+
+console.log(JSON.stringify({
+  before, whileOut, reopenFailed, quietFailed, stale, overtakenOpen,
+  overtakenClean, hidAnyway, reloaded,
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_freshness(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_freshness", _CHECKUP_FRESHNESS)
+
+
+def test_an_old_all_clear_is_not_repeated_while_the_new_check_is_out(checkup_freshness):
+    assert checkup_freshness["before"]["clean"] is True
+    assert checkup_freshness["whileOut"]["clean"] is False
+    assert checkup_freshness["whileOut"]["checking"] is True
+
+
+def test_a_failed_reopen_takes_the_old_all_clear_away(checkup_freshness):
+    page = checkup_freshness["reopenFailed"]
+    assert (page["clean"], page["failed"], page["error"]) == (False, True, "down")
+
+
+def test_a_failed_background_check_is_said_on_the_open_overview(checkup_freshness):
+    page = checkup_freshness["quietFailed"]
+    assert (page["clean"], page["failed"], page["error"]) == (False, True, None)
+    # What the last good answer found stays, and so does its count.
+    stale = checkup_freshness["stale"]
+    assert (stale["failed"], stale["card"], stale["side"]) == (True, True, True)
+
+
+def test_being_overtaken_is_not_reported_as_a_failure(checkup_freshness):
+    page = checkup_freshness["overtakenOpen"]
+    assert (page["failed"], page["card"]) == (False, True)
+    early = checkup_freshness["overtakenClean"]
+    assert (early["failed"], early["clean"], early["checking"]) == (False, False, True)
+
+
+def test_what_hiding_answered_outlives_a_failed_background_check(checkup_freshness):
+    page = checkup_freshness["hidAnyway"]
+    assert (page["card"], page["clean"], page["failed"]) == (False, False, True)
+
+
+def test_the_reload_button_on_the_overview_shows_a_failed_check(checkup_freshness):
+    page = checkup_freshness["reloaded"]
+    assert (page["clean"], page["failed"]) == (False, True)

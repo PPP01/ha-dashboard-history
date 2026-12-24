@@ -245,6 +245,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // main column shows: a dashboard's "history" or the "checkup".
     this._checkup = null;
     this._view = "history";
+    // Which question `_checkup` answers, and the last one that failed,
+    // both as `checkup` tickets - see `_askCheckup`.
+    this._checkupHeld = 0;
+    this._checkupFailed = -1;
     // The versions holding exactly what the dashboard holds now, worked
     // out by the server against *every* version. Read rather than
     // recomputed: doing it here means doing it over the loaded window,
@@ -1406,29 +1410,55 @@ class DashboardHistoryPanel extends HTMLElement {
   }
 
   /**
+   * The one way the check is asked for, or changed and answered anew.
+   *
+   * An answer is taken when it is newer than the one held, not only when
+   * it is the newest asked: a later question that then fails must not
+   * cost what an earlier one brought. Whether the held answer is also
+   * the *latest* word is what the two numbers say, and only then may the
+   * overview claim there is nothing to fix - see `_latestCheckup`.
+   */
+  async _askCheckup(type = "checkup", extra = {}) {
+    const asked = ++this._tickets.checkup;
+    try {
+      const answer = await this._call(type, extra);
+      if (asked < this._checkupHeld) return;
+      this._checkup = answer;
+      this._checkupHeld = asked;
+    } catch (err) {
+      this._checkupFailed = Math.max(asked, this._checkupFailed);
+      throw err;
+    }
+  }
+
+  /** How the newest question about the check went, so far. */
+  _latestCheckup() {
+    const newest = this._tickets.checkup;
+    if (this._checkupFailed === newest) return "failed";
+    return this._checkupHeld === newest ? "answered" : "pending";
+  }
+
+  /**
    * Ask for the dashboard check in the background.
    *
-   * Failures are swallowed, and the previous answer stands: the check is
-   * an aside, and whoever opens the overview asks again anyway.
+   * No error banner: the check is an aside. The overview says for itself
+   * that the latest one failed, and the last answer stays for the counts.
    */
   async _loadCheckup() {
-    const mine = this._claim("checkup");
     try {
-      const answer = await this._call("checkup");
-      if (!mine()) return;
-      this._checkup = answer;
-      this._render();
+      await this._askCheckup();
     } catch {
       // Nobody asked.
     }
+    this._render();
   }
 
   /**
    * Show the overview, with a fresh answer behind it.
    *
    * The view is switched before the question goes out, and the answer
-   * only replaces `_checkup`: one that arrives after somebody has picked
-   * a dashboard must not bring the overview back.
+   * never switches it: one that arrives after somebody has picked a
+   * dashboard must not bring the overview back.
    */
   async _openCheckup() {
     this._view = "checkup";
@@ -1436,26 +1466,18 @@ class DashboardHistoryPanel extends HTMLElement {
     // A preview still being fetched belongs to the page being left.
     this._claim("write");
     this._backToTheTop();
-    const mine = this._claim("checkup");
-    const answer = await this._guard(
-      () => this._call("checkup"),
-      () => this._view === "checkup" && (mine() || this._checkup === null),
+    await this._guard(
+      () => this._askCheckup(),
+      () => this._view === "checkup",
     );
-    if (!answer || !mine()) return;
-    this._checkup = answer;
-    this._render();
   }
 
   /** Hide or show one entry; the server answers with the check anew. */
   async _hideHints(key, what, hidden) {
-    const mine = this._claim("checkup");
-    const answer = await this._guard(
-      () => this._call("hide_hints", { dashboard: key, what, hidden }),
+    await this._guard(
+      () => this._askCheckup("hide_hints", { dashboard: key, what, hidden }),
       () => this._view === "checkup",
     );
-    if (!answer || !mine()) return;
-    this._checkup = answer;
-    this._render();
   }
 
   /**
@@ -3895,10 +3917,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // here belongs to a dashboard already chosen and is drawn whether
     // the list has answered or not.
     if (this._view === "checkup")
-      // No answer and nothing on its way is a failed one.
       return renderCheckup(
-        this._checkup ?? (this._busy ? null : { checked: false }),
+        this._checkup,
         this._verOpen.has("checkup-hidden"),
+        this._latestCheckup(),
       );
     if (!this._selected)
       return this._dashboards === null
