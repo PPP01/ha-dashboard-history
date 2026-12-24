@@ -1445,8 +1445,11 @@ class DashboardHistoryPanel extends HTMLElement {
    * that the latest one failed, and the last answer stays for the counts.
    */
   async _loadCheckup() {
+    const request = this._askCheckup();
+    // On the overview the old verdict has to go now, not with the answer.
+    if (this._view === "checkup") this._render();
     try {
-      await this._askCheckup();
+      await request;
     } catch {
       // Nobody asked.
     }
@@ -1466,18 +1469,27 @@ class DashboardHistoryPanel extends HTMLElement {
     // A preview still being fetched belongs to the page being left.
     this._claim("write");
     this._backToTheTop();
-    await this._guard(
-      () => this._askCheckup(),
-      () => this._view === "checkup",
-    );
+    await this._guardCheckup();
   }
 
   /** Hide or show one entry; the server answers with the check anew. */
   async _hideHints(key, what, hidden) {
-    await this._guard(
-      () => this._askCheckup("hide_hints", { dashboard: key, what, hidden }),
-      () => this._view === "checkup",
-    );
+    await this._guardCheckup("hide_hints", { dashboard: key, what, hidden });
+  }
+
+  /**
+   * `_askCheckup` for somebody who is waiting: busy, and failures shown.
+   *
+   * The question goes out first. `_guard` renders before it starts its
+   * work, and that paint has to know the held answer is no longer the
+   * latest word.
+   */
+  _guardCheckup(type, extra) {
+    const request = this._askCheckup(type, extra);
+    // `_guard` reports the failure; this only keeps a rejection from
+    // counting as unhandled before it gets there.
+    request.catch(() => {});
+    return this._guard(() => request, () => this._view === "checkup");
   }
 
   /**

@@ -10360,3 +10360,81 @@ def test_what_hiding_answered_outlives_a_failed_background_check(checkup_freshne
 def test_the_reload_button_on_the_overview_shows_a_failed_check(checkup_freshness):
     page = checkup_freshness["reloaded"]
     assert (page["clean"], page["failed"]) == (False, True)
+
+
+# What is on the screen while the question is out is what `_render` drew,
+# not what `_renderMain` would draw if somebody asked it now.
+_CHECKUP_PAINTS = """
+const clean = () => ({ checked: true, failed: [], dashboards: [], unrecorded: [] });
+const opened = async () => {
+  const el = new Panel();
+  el._dashboards = [];
+  const painted = [];
+  el._render = () => {
+    const html = el._renderMain();
+    painted.push({
+      clean: html.includes("Nothing to fix"),
+      failed: html.includes("could not be checked right now"),
+      checking: html.includes("Checking the dashboards"),
+    });
+  };
+  const calls = [];
+  el._call = (type) =>
+    new Promise((resolve, reject) => calls.push({ type, resolve, reject }));
+  el._openCheckup();
+  calls[0].resolve(clean());
+  await settle();
+  // Everything painted from here on, until the next answer.
+  const whileOut = async (ask) => {
+    painted.length = 0;
+    ask();
+    await settle();
+    return [...painted];
+  };
+  return { el, calls, whileOut };
+};
+
+const open = await opened();
+const reopened = await open.whileOut(() => open.el._openCheckup());
+
+const broken = await opened();
+broken.el._openCheckup();
+broken.calls[1].reject(new Error("down"));
+await settle();
+const afterFailure = await broken.whileOut(() => broken.el._openCheckup());
+
+const quiet = await opened();
+const background = await quiet.whileOut(() => quiet.el._loadCheckup());
+
+const hide = await opened();
+const hiding = await hide.whileOut(() => hide.el._hideHints("a", "hints", true));
+
+console.log(JSON.stringify({ reopened, afterFailure, background, hiding }));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_paints(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_paints", _CHECKUP_PAINTS)
+
+
+def _only_checking(paints):
+    assert paints, "nothing was painted while the question was out"
+    for paint in paints:
+        assert paint == {"clean": False, "failed": False, "checking": True}
+
+
+def test_opening_never_paints_the_old_all_clear(checkup_paints):
+    _only_checking(checkup_paints["reopened"])
+
+
+def test_reopening_never_paints_the_old_failure(checkup_paints):
+    _only_checking(checkup_paints["afterFailure"])
+
+
+def test_a_background_check_repaints_the_open_overview_at_once(checkup_paints):
+    _only_checking(checkup_paints["background"])
+
+
+def test_hiding_never_paints_an_all_clear_before_its_answer(checkup_paints):
+    _only_checking(checkup_paints["hiding"])
