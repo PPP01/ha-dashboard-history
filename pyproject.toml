@@ -31,6 +31,7 @@ source_modules = [
     "custom_components.dashboard_history.store",
     "custom_components.dashboard_history.report",
     "custom_components.dashboard_history.keys",
+    "custom_components.dashboard_history.checkup",
 ]
 forbidden_modules = ["homeassistant"]
 
