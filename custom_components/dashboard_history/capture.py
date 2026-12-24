@@ -53,6 +53,7 @@ class HistoryCapture:
         self._store = store
         self._unsubscribe: list = []
         self._pending = None
+        self._stopped = False
         # Dashboards whose current state is not in the history because
         # writing it failed. See `_report_unrecorded`.
         self._unrecorded: set[str] = set()
@@ -116,6 +117,10 @@ class HistoryCapture:
         behind the first, for nothing.
         """
         await self.async_capture(reason="startup")
+        if self._stopped:
+            # Unloaded meanwhile, and `async_stop` has already dropped the
+            # listeners: one added now would never be taken away.
+            return
         # Home Assistant announces a *saved* dashboard, but says nothing
         # when one is created, renamed or deleted. All three do move a
         # panel, though, and that is announced - so this is what tells us
@@ -125,13 +130,26 @@ class HistoryCapture:
         )
 
     async def async_stop(self) -> None:
-        """Stop listening."""
+        """Stop listening, and end only once nothing is written any more.
+
+        Whoever waits for this goes on as if the recorder were gone: a
+        reload starts a new one, a removal deletes the repair issue. A
+        recording still under way would put the older state it had read
+        on top of what the new recorder wrote, or bring the issue back.
+
+        Both locks are fair, so queueing behind them is waiting for every
+        recording accepted before. A save among those is still written;
+        a pass over everything ends early, see `_async_write`.
+        """
+        self._stopped = True
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._unsubscribe = []
         if self._pending is not None:
             self._pending()
             self._pending = None
+        async with self._reading, self._writing:
+            pass
 
     @callback
     def _handle_event(self, event: Event) -> None:
@@ -175,7 +193,12 @@ class HistoryCapture:
 
         Reading and writing are locked *separately*, and that split is
         the whole design. See `_reading` and `_writing`.
+
+        A stopped recorder takes nothing on: by then a new one may be
+        writing.
         """
+        if self._stopped:
+            return []
         async with self._reading:
             read = await self._async_read(key)
         if read is None:
@@ -242,6 +265,11 @@ class HistoryCapture:
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Could not record deleted dashboards")
         for name, config in sorted(configs.items()):
+            if key is None and self._stopped:
+                # Unloading waits for this. What is left out is not lost:
+                # the next start looks at everything again. Nor is it
+                # reported, because this pass cannot speak for it all.
+                return revisions
             try:
                 revision = await self._hass.async_add_executor_job(
                     self._write_one, name, config, reason, metas.get(name)
