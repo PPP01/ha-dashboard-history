@@ -1,0 +1,11 @@
+**Trifft zu**. Schon innerhalb von Schritt 5 kann der gelesene Stand veralten. Die Vorgabe in Task 3, Zeile 444, schließt nur eine Unterbrechung zwischen Vergleich und Speicheraufruf aus.
+
+1. Vorschau und Bestätigung sehen Stand A. Die Korrektur berechnet A′. In Schritt 4 bestätigt `_keep_the_live_state` für A die Übereinstimmung mit `HEAD` (`operations.py:295–306`).
+2. In Schritt 5 liest `async_get_config` alle Dashboards. Die Schleife legt für das Ziel die Referenz auf A ab und wartet dann tatsächlich auf das Laden eines weiteren Dashboards, etwa eines bislang ungeladenen, das während der Prüfung von `HEAD` hinzugekommen ist (`snapshot.py:71–89,111–113`).
+3. Währenddessen speichert der Editor einen neuen Stand B mit einer zusätzlichen Karte. `LovelaceStorage.async_save` ersetzt die Referenz in `_data["config"]` und feuert das Ereignis. Die Schleife hält weiterhin A. Der Editor kann seinen Schreibvorgang abschließen, während die ausgelöste Aufzeichnung noch auf `_reading` wartet, etwa weil eine frühere Aufzeichnung das Ziel bereits gelesen hat und noch ein anderes Dashboard lädt (`capture.py:202–207,217–223`).
+4. Die Schleife aus Schritt 5 endet zuerst. Der Vergleich A == A gelingt. Schritt 6 ersetzt B durch A′, bevor `async_save` auf die Datei wartet (`snapshot.py:264–270`, HA `components/lovelace/dashboard.py`, `LovelaceStorage.async_save`).
+5. Sobald die Aufzeichnung für B die Lesesperre erhält, liest sie bereits A′. Das Ereignis liefert ihr nur den Schlüssel für die Auswahl. Sie schreibt den beim Lesen vorgefundenen Stand (`capture.py:179–181,202–223,267–276`). Damit fehlt B im Dashboard und in der Historie.
+
+**Kleinste Planänderung** für Schritte 5 und 6 in Task 3, Zeile 444. Am Ende nur das Zielobjekt auflösen, direkt darauf `live = await dashboard.async_load(False)` ausführen und nur bei `live is stand_aus_schritt_2` unmittelbar `await dashboard.async_save(korrigierte_kopie)` auf demselben Objekt aufrufen. Sonst mit dem vorgesehenen Fehler abbrechen. Die ursprüngliche Referenz aus Schritt 2 bleibt neben der tiefen Kopie erhalten. Der Identitätsvergleich erkennt auch einen Austausch, den Python mit `==` übersieht, etwa von `true` zu `1`. Nach dem Laden ist das Objekt initialisiert. Bis zur Zuweisung in `async_save` gibt es damit keine Stelle mehr, an der ein anderer Vorgang übernehmen kann.
+
+ENDE DES REVIEWS
