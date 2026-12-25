@@ -20,18 +20,19 @@ hidden are now listed as ignored.
 - The line above a dashboard's history unfolds into its hints. You can
   set the paths or ignore the dashboard without leaving the history.
 - Dashboards your sidebar does not show are grouped under **Not in the
-  sidebar**. Each card shows the dashboard's key and a link to open it,
-  and a card with hints shows when it last changed.
-- Hint numbers have a new badge. The folded **Not in the sidebar** group
-  in the dashboard list adds up its hints and unsaved changes.
+  sidebar**. Each card shows the dashboard's key and, where Home
+  Assistant can open it, a link to the dashboard. A card with hints
+  shows when it last changed.
+- Hint numbers have a new badge. The **Not in the sidebar** group in the
+  dashboard list adds up its hints and unsaved changes.
 
 ### Fixed (#58)
 
 - The check no longer names the built-in Overview while it has no saved
   configuration. It promised recording from the next edit, but current
   versions of Home Assistant offer no editor for that page.
-- A dashboard whose URL Home Assistant cannot open is now named as such,
-  also before its first save.
+- For a dashboard whose URL Home Assistant cannot open, the check now
+  says so, also before its first save.
 
 ## v0.13.0
 

@@ -13,7 +13,7 @@ Once installed, **Dashboard History** appears in the Home Assistant sidebar. Pic
 The dashboard list reflects your personal sidebar, in your sidebar's order:
 - An arrangement you dragged into place is personal to your user profile; Dashboard History honors that exact order.
 - Dashboards that are hidden from the sidebar (either globally or for your user) are folded away at the bottom under **Not in the sidebar (N)**.
-- A dashboard that holds changes no version carries yet shows an **orange count** (and stripe) in the list, so you can see which ones are worth a version without opening each. The folded **Not in the sidebar** group shows the sum for its dashboards. A dashboard whose newest state equals one of its versions counts as clean.
+- A dashboard that holds changes no version carries yet shows an **orange count** (and stripe) in the list, so you can see which ones are worth a version without opening each. The **Not in the sidebar** group shows the sum for its dashboards. A dashboard whose newest state equals one of its versions counts as clean.
 - If you rearrange your sidebar in another tab, click the **reload icon** in the top right to refresh the list.
 - The built-in **Overview** does not appear in this list while it has no saved configuration. It is not recorded, and the [dashboard check](#dashboard-check) does not name it. See [Limitations & Boundaries](limitations.md#dashboards-that-never-appear).
 
@@ -35,10 +35,10 @@ Your dashboards work either way. The check never changes anything on its own.
 
 The check runs when Home Assistant starts, after a dashboard is saved, created or deleted, and when you open the panel or the check.
 
-**The page.** The check lists dashboards in your sidebar first, then those under **Not in the sidebar**. Each card shows the dashboard's key and, where Home Assistant can open it, **Open dashboard**. A card with hints also shows when the dashboard last changed, or since when it has been recorded without a change. To return to the history, click **Back to …** at the top or use the browser's Back button. The check has its own address, `/dashboard-history/check`; **Learn more** under Repairs leads there.
+**The page.** The check lists dashboards in your sidebar first, then those under **Not in the sidebar**. Each card shows the dashboard's key and, where Home Assistant can open it, **Open dashboard**. A card with hints also shows when the dashboard last changed, or since when it has been recorded without a change. To return to the history, click **Back to …** at the top. The browser's Back button does the same if you opened the check from the panel, but not if you came through **Learn more** or typed the address. The check has its own address, `/dashboard-history/check`; **Learn more** under Repairs leads there.
 
 **Fixing:**
-- **Set URL path…** opens the preview for one view. **Fix all** does the same for every dashboard that is not ignored.
+- **Set URL path…** opens the preview for one view. **Fix all** does the same for every dashboard that is not ignored. Its preview lists the dashboards in your sidebar first and marks the others **not in the sidebar**.
 - Each view gets a suggested path, made from its title. You can change it. A path may hold letters without accents, digits, `-` and `_`, but must not be just a number or `hass-unused-entities`. No two views of a dashboard may end up with the same one.
 - With several views in the list, you can untick the ones you want to leave as they are.
 - **Technical details** shows the exact change. Nothing is written until you click **Save**.
@@ -61,7 +61,9 @@ The check runs when Home Assistant starts, after a dashboard is saved, created o
 - It is kept in a YAML file, which Dashboard History cannot write to.
 - Its URL contains characters that are not allowed, such as `/`, and Home Assistant cannot open it. The URL cannot be changed, so delete the dashboard or create it again.
 
-A dashboard that cannot be read is listed under **Could not be read** instead. This is information, not a hint. You can ignore these entries too. If an ignored dashboard without a saved configuration gets one later, its hints are then shown as for any other dashboard.
+This is information, not a hint. You can ignore these entries too. If an ignored dashboard without a saved configuration gets one later, its hints are then shown as for any other dashboard.
+
+A dashboard that cannot be read is listed under **Could not be read** instead.
 
 ### Current state indicators
 
