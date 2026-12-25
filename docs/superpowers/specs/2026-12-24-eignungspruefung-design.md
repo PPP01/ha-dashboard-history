@@ -210,3 +210,16 @@ Namen von Operationen, Diensten und Befehlen, das Aussehen im Rahmen des vorhand
 ## Vor der Umsetzung geprüft
 
 - Der Reparatureintrag kann auf das Panel verlinken, über `learn_more_url` mit `homeassistant://dashboard-history` (Frontend von 2026.11.0).
+
+## Nachtrag 2026-12-25: Rückmeldungen aus dem ersten Gebrauch (Issues #53 bis #60)
+
+Gilt vor den Abschnitten oben, wo beides sich widerspricht. Einzelheiten und Belege stehen in den Issues.
+
+- **Übersicht von Home Assistant (#58):** Das Standard-Dashboard (`_default`) wird gar nicht mehr genannt, solange es keine gespeicherte Konfiguration hat. In der aktuellen Version ist die Startseite eine eigene Seite; ihr Stift öffnet Einstellungen und keinen Dashboard-Editor. Der bisherige Satz »Recording starts with the next edit« war dort falsch, und zu tun gibt es nichts.
+- **Texte (#55, #58, #60):** immer Problem, Folge, Lösung. Ohne Pfad heißt es »may not … later«, bei geteiltem Pfad »cannot«. Gemessen: Ohne Pfad wird Undo erst verweigert, wenn sich die Position dieser Ansicht verschiebt, dann aber für das ganze Dashboard.
+- **»Ignore« statt »Hide« (#57):** sichtbar überall wie in Home Assistant. Die internen Namen (`hidden`, `hide_hints`, Speicherformat) bleiben, denn `hidden` ist seit v0.13.0 Teil der Antwort von `checkup`. Ein ignoriertes Dashboard bleibt weiterhin auch bei neuen Hinweisen still.
+- **Gruppen (#56):** Übersicht und Sammelkorrektur folgen der Liste links: Seitenleiste zuerst, dann »Not in the sidebar«. Je Karte Schlüssel, letzte Änderung und ein Link zum Ansehen. Weiß der Browser nichts über die Seitenleiste, bleibt es bei einer Liste.
+- **Eigene Adresse (#54):** Die Übersicht liegt unter `/dashboard-history/check`. Home Assistant reicht den Rest der Adresse als `route` an das Panel weiter; in 2026.11.0 im Browser geprüft (Öffnen, Zurück, Vorwärts, Neuladen, dasselbe Element bleibt bestehen). Kein Browserverlauf beim Wechsel zwischen Dashboards.
+- **Hinweise am Dashboard (#59):** Die Zeile über dem Verlauf lässt sich aufklappen und bietet dieselben Knöpfe wie die Übersicht.
+- **Badges (#53):** Entwurf A *(vom Nutzer entschieden)*: Warnsymbol als Umriss mit Zahl, rechtsbündig. Die zuklappbaren Gruppen zeigen die Summe der Hinweise und die der ungespeicherten Änderungen, auch aufgeklappt.
+- **Verworfen (#60):** den Dialog einer Ansicht in Home Assistant per Skript zu öffnen oder zu verändern. Das Frontend bietet dafür nichts an.
