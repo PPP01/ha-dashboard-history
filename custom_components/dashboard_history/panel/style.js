@@ -471,12 +471,14 @@ export const STYLE = `
   .checkbtn:hover,
   .checkbtn[aria-current="true"] { background: var(--secondary-background-color, #fafafa); }
   /* The accent alone is too pale on white (2.2:1), so it is mixed with
-     the text colour, which darkens it on light and lightens it on dark. */
+     the text colour, which darkens it on light and lightens it on dark.
+     48% keeps 4.5:1 on a selected row too, whose light grey is #e5e5e5
+     in Home Assistant and not the fallback written here. */
   .hintmark {
     display: inline-flex;
     flex: 0 0 auto;
     align-items: center;
-    color: color-mix(in srgb, var(--accent-color, #ff9800) 55%, var(--primary-text-color, #212121));
+    color: color-mix(in srgb, var(--accent-color, #ff9800) 48%, var(--primary-text-color, #212121));
     font-size: 13px;
     font-weight: 500;
     letter-spacing: normal;
