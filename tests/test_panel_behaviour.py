@@ -10641,6 +10641,10 @@ const page = (data, hass) => {
   el._dashboards = [
     recorded("s-two", 1700000000, false), recorded("s-one", 1600000000, true),
     recorded("x-old", null, false), recorded("x-quiet", 1500000000, false),
+    // Recorded once, and not any more: moved to YAML, and deleted before
+    // another dashboard was made under the same URL.
+    recorded("s-yaml", 1700000000, true),
+    { ...recorded("x-never", 1700000000, false), exists: false },
   ];
   return el._renderMain();
 };
@@ -10648,10 +10652,16 @@ const hass = { panels, locale: { language: "en" } };
 const data = checked();
 const inside = { ...checked(), unrecorded: [], dashboards: [hinted("s-one", "One")] };
 const outside = { ...checked(), unrecorded: [], dashboards: [hinted("x-old", "Old")] };
+const unrecorded = { ...checked(), dashboards: [], unrecorded: [
+  without("s-yaml", "Yaml", "yaml"), without("x-never", "Never", "never_saved"),
+] };
+const ignoredToo = { ...unrecorded,
+  unrecorded: unrecorded.unrecorded.map((u) => ({ ...u, hidden: true })) };
 const home = { ...checked(), unrecorded: [], dashboards: [hinted("_default", "Overview")] };
 console.log(JSON.stringify({
   grouped: page(data, hass), unknown: page(checked(), {}),
-  inside: page(inside, hass), outside: page(outside, hass), home: page(home, hass),
+  inside: page(inside, hass), outside: page(outside, hass),
+  unrecorded: page(unrecorded, hass), ignoredToo: page(ignoredToo, hass), home: page(home, hass),
   changed: when(1700000000), began: when(1600000000), quiet: when(1500000000),
 }));
 """
@@ -10710,6 +10720,14 @@ def test_a_card_shows_its_key_and_its_last_change(checkup_groups):
     for title in ("Old", "Ghost", "Yaml"):
         assert "Last changed" not in _card(html, title)
         assert "No change since" not in _card(html, title)
+
+
+def test_a_dashboard_not_recorded_shows_no_date_from_its_past(checkup_groups):
+    for name in ("unrecorded", "ignoredToo"):
+        html = checkup_groups[name]
+        assert sorted(_card_titles(html)) == ["Never", "Yaml"]
+        assert "Last changed" not in html
+        assert "No change since" not in html
 
 
 def test_a_card_links_to_its_dashboard_without_the_editor(checkup_groups):

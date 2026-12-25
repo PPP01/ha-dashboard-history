@@ -156,8 +156,9 @@ const hintedCard = (dashboard, known) =>
     ? renderHints(dashboard, { fix: !dashboard.hidden })
     : `<p class="muted">No hints right now.</p>`);
 
-const reasonCard = (entry, known) =>
-  entryCard(entry, "unrecorded", known, renderReason(entry.reason));
+// No date here: the list may still hold an earlier dashboard of this URL.
+const reasonCard = (entry) =>
+  entryCard(entry, "unrecorded", null, renderReason(entry.reason));
 
 /** How many dashboards are ignored, and the button that shows or hides them. */
 const ignoredNotice = (entries, shown) => {
@@ -220,7 +221,7 @@ export const renderCheckup = (data, {
   const cards = (hinted, unrecorded) =>
     [
       ...hinted.map((d) => hintedCard(d, known.get(d.key))),
-      ...unrecorded.map((u) => reasonCard(u, known.get(u.key))),
+      ...unrecorded.map((u) => reasonCard(u)),
     ].join("");
   const split = (entries) => group(entries) ?? { sidebar: entries, apart: [] };
   const hinted = split(data.dashboards.filter((d) => !d.hidden && d.hints.length));
