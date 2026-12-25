@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.14.0
 
 The dashboard check is easier to read and to leave, and you can fix hints
 right above a dashboard's history. Nothing breaks: dashboards you had
@@ -33,6 +33,8 @@ hidden are now listed as ignored.
   versions of Home Assistant offer no editor for that page.
 - For a dashboard whose URL Home Assistant cannot open, the check now
   says so, also before its first save.
+- A change you confirmed that then fails now says so, even if you opened
+  or left the check in the meantime.
 
 ## v0.13.0
 
