@@ -11051,6 +11051,76 @@ for (const without of [["route"], ["route", "history", "location"]]) {
   out.bare.push({ open, left: p.el._view, touched: p.pushed.length + p.replaced.length });
 }
 
+// 14. A confirmed write throws: still here, on the overview, or elsewhere.
+// "lost" is the connection going away for the reload as well.
+out.threw = {};
+const both = () => ({ dashboards: [
+  { key: "a", title: "Alpha <b>", exists: true }, { key: "b", title: "Beta", exists: true },
+] });
+for (const [flow, type, box, apply, open] of [
+  ["restore", "restore_state", "dialog.confirm", "apply", (el) => el._restoreState("r1", "Back")],
+  ["replace", "restore_state", "dialog.replace", "apply", (el) => el._openReplace("r1")],
+  ["version", "create_version", "dialog.version", "create", (el) => el._createVersion("r1")],
+]) {
+  for (const way of ["stay", "overview", "other", "lost", "retry"]) {
+    if (way === "retry" && flow === "version") continue;
+    answers.dashboards = both;
+    answers.next_versions = () => ({ candidates: { patch: "a/v1.0.1" } });
+    const p = await page("", { held: [type] });
+    p.el._recorded = async () => {};
+    open(p.el);
+    await settle();
+    if (type === "restore_state") p.held.shift().resolve({ preview: "+x" });
+    await settle();
+    p.el.shadowRoot.querySelector(box).close(apply);
+    await settle();
+    if (way === "retry") {
+      p.held.shift().resolve({ error: "not recorded", unrecorded_state: true });
+      await settle();
+      p.el.shadowRoot.querySelector(box).close("apply");
+      await settle();
+    }
+    const sent = p.held[0].extra;
+    if (way === "other") p.el._pick("b");
+    else if (way !== "stay") p.click("[data-checkup]");
+    await settle();
+    if (way === "lost") answers.dashboards = () => Promise.reject(3);
+    p.held[0].reject(way === "lost" ? 3 : new Error("went <away>"));
+    await settle(); await settle(); await settle();
+    out.threw[`${flow} ${way}`] = {
+      confirmed: type === "create_version" || sent.confirm,
+      override: Boolean(sent.override_unrecorded_state),
+      error: p.el._error, view: p.el._view, busy: p.el._busy,
+      shown: p.html().split("went &lt;away&gt;").length - 1,
+      raw: p.html().includes("went <away>"),
+    };
+  }
+}
+answers.dashboards = both;
+
+// 15. Another dashboard is picked while a history is being forgotten.
+{
+  const p = await page("", { held: ["forget"] });
+  p.el._forget();
+  p.held[0].resolve({ states: 1 });
+  await settle();
+  p.el.shadowRoot.querySelector("dialog[open]").close("forget");
+  await settle();
+  p.el._pick("b");
+  await settle();
+  // Were the page cleared, the list would select its first one, Gamma.
+  answers.dashboards = () => ({ dashboards: [
+    { key: "c", title: "Gamma", exists: true }, { key: "b", title: "Beta", exists: true },
+  ] });
+  p.held[1].resolve({});
+  await settle(); await settle(); await settle();
+  p.el._unwatchSilence();
+  out.forgottenElsewhere = {
+    selected: p.el._selected, pane: p.el._pane, changes: p.el._changes.length,
+    locked: Boolean(p.el._forgetting),
+  };
+}
+
 console.log(JSON.stringify(out));
 """
 
@@ -11170,6 +11240,46 @@ def test_the_automatic_selection_leaves_the_overview_alone(checkup_address):
 def test_a_forgotten_dashboard_is_gone_even_if_the_view_changed(checkup_address):
     assert checkup_address["forgotten"] == {
         "selected": "b", "view": "checkup", "locked": False,
+    }
+
+
+def test_forgetting_leaves_a_dashboard_picked_meanwhile_alone(checkup_address):
+    assert checkup_address["forgottenElsewhere"] == {
+        "selected": "b", "pane": "detail", "changes": 1, "locked": False,
+    }
+
+
+_LOST = (
+    "Lost the connection to Home Assistant. "
+    "The history loads again once it is back."
+)
+
+
+@pytest.mark.parametrize("flow", ["restore", "replace", "version"])
+def test_a_confirmed_write_that_throws_is_said_once(checkup_address, flow):
+    def threw(way):
+        return checkup_address["threw"][f"{flow} {way}"]
+
+    first = {"confirmed": True, "override": False, "busy": 0, "raw": False}
+    assert threw("stay") == {
+        **first, "view": "history", "error": "went <away>", "shown": 1,
+    }
+    # The overview names no dashboard of its own, so the message does.
+    assert threw("overview") == {
+        **first, "view": "checkup", "error": "Alpha <b>: went <away>", "shown": 1,
+    }
+    # Over another dashboard's history it would be in the wrong place.
+    assert threw("other") == {**first, "view": "history", "error": None, "shown": 0}
+    # Word for word, or the reload on reconnect does not know it, and
+    # without a claim that something was written.
+    assert threw("lost") == {**first, "view": "checkup", "error": _LOST, "shown": 0}
+
+
+@pytest.mark.parametrize("flow", ["restore", "replace"])
+def test_a_second_write_that_throws_is_said_too(checkup_address, flow):
+    assert checkup_address["threw"][f"{flow} retry"] == {
+        "confirmed": True, "override": True, "busy": 0, "raw": False,
+        "view": "checkup", "error": "Alpha <b>: went <away>", "shown": 1,
     }
 
 
@@ -11503,6 +11613,32 @@ for (const [name, leave] of Object.entries({
   out.overview = p.el._view;
 }
 
+// 8. The save itself fails: still here, or over another dashboard.
+out.saveFailed = {};
+for (const way of ["stay", "other"]) {
+  const p = page();
+  p.toggle(p.line().key, true);
+  p.click("[data-fix-dashboard]", { fixDashboard: "a" });
+  const answer = previewed("a");
+  answer.dashboards[0].title = "Alpha <b>";
+  p.held[0].resolve(answer);
+  await settle();
+  p.el.shadowRoot.querySelector("dialog[open]").close("apply");
+  await settle();
+  if (way === "other") await p.el._pick("b");
+  p.held[1].reject(new Error("went away"));
+  await settle(); await settle();
+  const html = p.el.shadowRoot.innerHTML;
+  out.saveFailed[way] = {
+    confirm: p.held[1].extra.confirm, error: p.el._error, view: p.el._view,
+    selected: p.el._selected, open: p.line().open,
+    hints: p.el._checkup.dashboards[0].hints.length,
+    shown: html.split("Alpha &lt;b&gt; failed: went away").length - 1,
+    raw: html.includes("Alpha <b> failed"),
+    inView: p.scrolls > 0, busy: p.el._busy,
+  };
+}
+
 console.log(JSON.stringify(out));
 """
 
@@ -11568,6 +11704,17 @@ def test_ignoring_above_the_history_takes_the_line_and_the_count(hints_here):
 @pytest.mark.parametrize("left_for", ["other", "overview"])
 def test_a_late_failure_to_ignore_is_not_said_elsewhere(hints_here, left_for):
     assert hints_here["lateIgnore"][left_for] == {"error": None, "scrolled": 0}
+
+
+@pytest.mark.parametrize("way", ["stay", "other"])
+def test_a_failed_save_names_its_dashboard_wherever_it_is_said(hints_here, way):
+    stay = way == "stay"
+    assert hints_here["saveFailed"][way] == {
+        "confirm": True, "view": "history", "selected": "a" if stay else "b",
+        "error": "Saving the URL paths for Alpha <b> failed: went away",
+        "open": stay, "hints": 2, "shown": 1, "raw": False,
+        "inView": True, "busy": 0,
+    }
 
 
 def test_all_dashboards_are_one_click_away(hints_here):
@@ -12053,8 +12200,21 @@ const reordered = {
   markup: reorderedMarkup, results: reorderedResults, fixes: sorted.calls[2].fixes,
 };
 
+// 16. Many dashboards, and the one left out of the save is not counted.
+const many = panel();
+many.el._openFix(null);
+const five = preview(["a", "b", "c", "d", "e"].map((dashboard) => (
+  { dashboard, views: [{ view: 0, path: "home" }] })), 1, { b: "bad path" });
+many.calls[0].resolve(five);
+await settle();
+many.dialog.close("apply");
+await settle();
+many.calls[1].reject(new Error("went away"));
+await settle();
+const manyThrown = many.el._error;
+
 console.log(JSON.stringify({
-  reordered, one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
+  manyThrown, reordered, one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
   duringEdit, lateAnswer, afterLate, thrown, refused, recovered,
   oneError, allErrors, onlyGood, cleared, askedWithout, without, nothing,
   confirmedWithout, early, cancelled, left, afterEscape, waited, partialError,
@@ -12170,7 +12330,8 @@ def test_a_fix_that_wrote_nothing_waits_for_no_announcement(fix_dialog):
     # Nor may a later save be swallowed by a wait nobody needs.
     assert (none["busy"], none["timers"], none["stillWaiting"]) == (0, 0, False)
     assert fix_dialog["writeThrew"] == {
-        "error": "Saving the URL paths failed: went away", "busy": 0, "timers": 0,
+        "error": "Saving the URL paths for Alpha and Beta failed: went away",
+        "busy": 0, "timers": 0,
     }
 
 
@@ -12198,7 +12359,12 @@ def test_a_failed_fix_is_said_after_the_overview_was_left(fix_dialog):
     assert partial["scrolls"] == 0
     # Scrolled only where the banner would otherwise be out of sight.
     assert fix_dialog["awayHidden"]["scrolls"] == 1
-    assert fix_dialog["awayThrown"]["error"] == "Saving the URL paths failed: went away"
+    assert fix_dialog["awayThrown"]["error"] == (
+        "Saving the URL paths for Alpha and Beta failed: went away"
+    )
+    assert fix_dialog["manyThrown"] == (
+        "Saving the URL paths for Alpha and 3 more failed: went away"
+    )
 
 
 def test_a_clean_fix_leaves_a_banner_elsewhere_alone(fix_dialog):

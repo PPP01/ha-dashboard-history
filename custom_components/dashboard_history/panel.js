@@ -1393,13 +1393,21 @@ class DashboardHistoryPanel extends HTMLElement {
    * been reloaded - and the person can come back to the dashboard and
    * read it there.
    *
+   * The overview keeps the selection but does not show it, so there the
+   * sentence names its dashboard. Except for the lost connection: that
+   * is about none, and the reload on reconnect goes by its exact words.
+   *
    * The render is not conditional. Whatever the banner does, the page
    * behind this call has just changed.
    */
   _sayAbout(asked, message) {
     // Cleared where there is nothing to say: the banner above belongs
     // to the action that has just finished.
-    if (this._selected === asked) this._error = message || null;
+    if (this._selected === asked) {
+      const named = message && message !== CONNECTION_LOST_MESSAGE &&
+        this._view === "checkup";
+      this._error = (named ? `${this._dashboardTitle()}: ${message}` : message) || null;
+    }
     this._render();
   }
 
@@ -1700,7 +1708,10 @@ class DashboardHistoryPanel extends HTMLElement {
     const answer = await this._answerFrom(dialog);
     const fixes = preview.close();
     if (answer !== "apply" || !fixes.length) return;
-    await this._writeFixes(fixes);
+    const titles = first.dashboards
+      .filter((d) => fixes.some((fix) => fix.dashboard === d.key))
+      .map((d) => d.title);
+    await this._writeFixes(fixes, titles);
   }
 
   /**
@@ -1817,8 +1828,12 @@ class DashboardHistoryPanel extends HTMLElement {
     };
   }
 
-  /** Save what the fix dialog showed, and say what could not be saved. */
-  async _writeFixes(fixes) {
+  /**
+   * Save what the fix dialog showed, and say what could not be saved.
+   *
+   * `titles` are the names of the dashboards in `fixes`.
+   */
+  async _writeFixes(fixes, titles) {
     // Armed before the write, as in `_confirm`.
     const recorded = this._recorded();
     const armed = this._awaiting;
@@ -1836,7 +1851,7 @@ class DashboardHistoryPanel extends HTMLElement {
         // reconnect goes by them.
         threw = why === CONNECTION_LOST_MESSAGE
           ? why
-          : `Saving the URL paths failed: ${why}`;
+          : `Saving the URL paths for ${someNames(titles)} failed: ${why}`;
         return null;
       }
     });
@@ -2644,6 +2659,9 @@ class DashboardHistoryPanel extends HTMLElement {
     // Armed before the write: the recorder is quick, and an announcement
     // that arrives first would find nobody waiting.
     const recorded = this._recorded();
+    // A failure is wanted by dashboard, not by `mine`: opening or leaving
+    // the overview gives the slot away, and somebody who pressed Apply
+    // must still hear that nothing was written.
     let applied = await this._guard(async () => {
       const result = await this._call(...request(true, keep, asked, false, preview));
       // Still busy until the recorder has it. Reloading in between reads
@@ -2653,7 +2671,7 @@ class DashboardHistoryPanel extends HTMLElement {
       // that.
       await recorded;
       return result;
-    }, mine);
+    }, () => this._selected === asked);
     // Decision 23: this specific refusal, and only this one, gets a
     // second question rather than a final answer - it is the one
     // refusal with something a person can do about it on this same
@@ -2666,9 +2684,8 @@ class DashboardHistoryPanel extends HTMLElement {
     // own note says so; this is the first place in `_confirm` that
     // needs a dialog reference *after* a `_guard` call rather than
     // only before one). A fresh lookup is required, and `mine()` is
-    // checked again for the same reason `_guard` already checks it -
-    // the person may have moved on to another dashboard while the
-    // write was in flight.
+    // checked again: the person may have moved on to another dashboard,
+    // or to the overview, while the write was in flight.
     if (applied?.unrecorded_state && mine()) {
       const retryDialog = this.shadowRoot.querySelector("dialog.confirm");
       const proceed = await this._confirmOverride(retryDialog, applied.error);
@@ -2678,7 +2695,7 @@ class DashboardHistoryPanel extends HTMLElement {
           const result = await this._call(...request(true, keep, asked, true, preview));
           await recordedAgain;
           return result;
-        }, mine);
+        }, () => this._selected === asked);
       }
     }
     // `kept_as_version.error` repeats `note` word for word where the
@@ -2712,7 +2729,6 @@ class DashboardHistoryPanel extends HTMLElement {
         : "") ||
       applied?.note ||
       keptFailed ||
-      threw ||
       "";
     // Reloaded rather than reselected: a restore reached from a search
     // result used to end on the unfiltered first page. This reads the
@@ -2737,7 +2753,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // sentence lands on the dashboard it is about: everything from
     // Apply to here runs with a live sidebar, and the write is pinned
     // to `asked` while the message was not.
-    this._sayAbout(asked, [said, stale].filter(Boolean).join("; "));
+    //
+    // After a call that threw, `stale` would claim that a change was
+    // made.
+    this._sayAbout(asked, threw || [said, stale].filter(Boolean).join("; "));
   }
 
   /**
@@ -2938,7 +2957,7 @@ class DashboardHistoryPanel extends HTMLElement {
       });
       await recorded;
       return result;
-    }, mine);
+    }, () => this._selected === asked);
     // Same reasoning as `_confirm`'s retry: `dialog` above is gone
     // from the document once `_guard` has rendered around this call,
     // so the retry looks up `dialog.replace` fresh rather than reusing
@@ -2958,7 +2977,7 @@ class DashboardHistoryPanel extends HTMLElement {
           });
           await recordedAgain;
           return result;
-        }, mine);
+        }, () => this._selected === asked);
       }
     }
     const failedKeep = applied?.kept_as_version?.error;
@@ -2974,10 +2993,9 @@ class DashboardHistoryPanel extends HTMLElement {
         : "") ||
       applied?.note ||
       keptFailed ||
-      threw ||
       "";
     const stale = await this._reloadAfterWrite("the dashboard was replaced");
-    this._sayAbout(asked, [said, stale].filter(Boolean).join("; "));
+    this._sayAbout(asked, threw || [said, stale].filter(Boolean).join("; "));
   }
 
   /**
@@ -3627,7 +3645,7 @@ class DashboardHistoryPanel extends HTMLElement {
       // As in `_confirm`: the dialog stood in front of the write, and
       // the moment it closes the sidebar is live again. A failure of
       // this write is news about `asked` and about nothing else.
-      mine,
+      () => this._selected === asked,
     );
     if (result?.error) {
       this._sayAbout(asked, result.error);
@@ -3641,11 +3659,12 @@ class DashboardHistoryPanel extends HTMLElement {
     // shrink to a single collapsed line, right after the one click the
     // design record advertises.
     if (result?.created) this._verOpen.add(result.created);
+    const threw = result === null ? this._error : "";
     // Said rather than swallowed, as in `_confirm`: the version exists
     // on the server, and a history that does not show it invites
     // somebody to make it a second time.
     const stale = await this._reloadAfterWrite("the version was made");
-    if (stale) this._sayAbout(asked, stale);
+    if (threw || stale) this._sayAbout(asked, threw || stale);
   }
 
   /**

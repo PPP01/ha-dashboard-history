@@ -470,8 +470,8 @@ fix_paths:
         The dashboards to fix, each with its views and their new paths.
         A view is given by its position, counted from 0. Leave this out
         to preview the suggestions for every dashboard that is not
-        hidden. Required with confirm, then with the `stamp` of each
-        dashboard.
+        hidden (the panel calls this "ignored"). Required with confirm,
+        then with the `stamp` of each dashboard.
       example: >-
         [{"dashboard": "my-dashboard", "views": [{"view": 0, "path":
         "home"}], "stamp": "the stamp from the preview"}]
