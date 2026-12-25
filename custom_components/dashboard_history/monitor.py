@@ -207,7 +207,7 @@ class CheckupMonitor:
                 is_fixable=False,
                 is_persistent=False,
                 severity=ir.IssueSeverity.WARNING,
-                learn_more_url=f"homeassistant://{PANEL_URL_PATH}",
+                learn_more_url=f"homeassistant://{PANEL_URL_PATH}/check",
                 translation_key=ISSUE_CHECKUP,
                 translation_placeholders={
                     "count": str(sum(standing.visible.values())),

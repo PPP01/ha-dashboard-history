@@ -185,12 +185,17 @@ const line = (text) => (text ? `<p class="empty muted">${text}</p>` : "");
  * `showIgnored` is kept by the panel: a render draws the page anew.
  * `group` splits entries into `{ sidebar, apart }`, or answers null where
  * the browser knows no sidebar. `recorded` is the panel's dashboard list.
+ * `backTo` names the dashboard the way back leads to, if there is one.
  */
 export const renderCheckup = (data, {
   showIgnored = false, latest = "answered", group = () => null, recorded = [],
+  backTo = "",
 } = {}) => {
   const head = (action = "") =>
-    `<div class="checkhead"><h2>Dashboard check</h2>${action}</div>
+    `${backTo
+      ? `<button class="act ghost leave" data-leave="1">Back to ${escape(backTo)}</button>`
+      : ""}
+     <div class="checkhead"><h2>Dashboard check</h2>${action}</div>
      <p class="muted">These settings decide whether single changes can be undone later. Your dashboards work either way.</p>`;
   const failedNow = latest === "failed";
   if (!data) return head() + line(failedNow ? UNCHECKED : CHECKING);

@@ -10341,7 +10341,7 @@ def test_showing_the_ignored_dashboards_outlasts_a_render(checkup_behaviour):
 
 def test_opening_the_overview_always_asks_again(checkup_behaviour):
     assert checkup_behaviour["opened"] == {
-        "view": "checkup", "pane": "detail", "asked": 1, "title": "Dashboard check",
+        "view": "checkup", "pane": "list", "asked": 1, "title": "Dashboard check",
     }
     # And there a failure is shown: somebody asked.
     assert checkup_behaviour["openFailed"] == "down"
@@ -10598,6 +10598,431 @@ def test_a_background_check_repaints_the_open_overview_at_once(checkup_paints):
 
 def test_hiding_never_paints_an_all_clear_before_its_answer(checkup_paints):
     _only_checking(checkup_paints["hiding"])
+
+
+# A browser history of our own, and Home Assistant on top of it: every
+# `location-changed` and `popstate` hands the panel its `route` again.
+_CHECKUP_ADDRESS = """
+const HOME = "/dashboard-history";
+const CHECK = HOME + "/check";
+const answers = {
+  checkup: () => ({ checked: true, failed: [], unrecorded: [], dashboards: [] }),
+  dashboards: () => ({ dashboards: [
+    { key: "a", title: "Alpha <b>", exists: true }, { key: "b", title: "Beta", exists: true },
+  ] }),
+  history: () => ({ changes: [{ revision: "r1", message: "m", timestamp: 1 }] }),
+  versions: () => ({ versions: [] }),
+};
+
+// `start` is the address the panel is loaded at, below HOME.
+const page = async (start = "", { load = true, held = [] } = {}) => {
+  const el = new Panel();
+  el.shadowRoot = node();
+  el._loadSidebar = async () => {};
+  const p = { el, calls: [], held: [], events: [], pushed: [], replaced: [], scrolled: [] };
+  let entries = [{ path: "/lovelace", state: null }, { path: HOME + start, state: null }];
+  let at = 1;
+  p.route = () => { el.route = { prefix: HOME, path: entries[at].path.slice(HOME.length) }; };
+  p.go = (by) => { at += by; p.route(); };
+  p.path = () => entries[at].path;
+  p.depth = () => at;
+  globalThis.location = { get pathname() { return entries[at].path; } };
+  globalThis.history = {
+    get state() { return entries[at].state; },
+    pushState(state, _, path) {
+      p.pushed.push({ state, path });
+      entries = [...entries.slice(0, at + 1), { state, path }];
+      at += 1;
+    },
+    replaceState(state, _, path) {
+      p.replaced.push({ state, path });
+      entries[at] = { state, path };
+    },
+    // Not at once, as in a browser; and the browser scrolls, too.
+    back() {
+      setTimeout(() => {
+        p.go(-1);
+        popped.splice(0).forEach((run) => run());
+        p.scrolled.push("browser");
+      }, 0);
+    },
+  };
+  const popped = [];
+  globalThis.addEventListener = (type, run) => { if (type === "popstate") popped.push(run); };
+  globalThis.requestAnimationFrame = (run) => setTimeout(run, 0);
+  // One column: whichever `data-pane` says is the only one with a height.
+  Object.defineProperty(el.shadowRoot.querySelector(".mainwrap"), "offsetHeight", {
+    get: () => (p.oneColumn && el.getAttribute("data-pane") === "list" ? 0 : 500),
+  });
+  globalThis.dispatchEvent = (event) => {
+    p.events.push({ type: event.type, detail: event.detail });
+    p.route();
+  };
+  globalThis.scrollY = 0;
+  globalThis.scrollTo = (_, top) => p.scrolled.push(top);
+  el.scrollIntoView = () => p.scrolled.push("top");
+  el._call = (type, extra) => {
+    p.calls.push({ type, ...extra });
+    if (!held.includes(type)) return Promise.resolve((answers[type] ?? (() => ({})))());
+    return new Promise((resolve, reject) => p.held.push({ type, extra, resolve, reject }));
+  };
+  p.asked = (type) => p.calls.filter((c) => c.type === type).length;
+  p.click = (selector) => el.shadowRoot.querySelector(selector)._on.click({ stopPropagation() {} });
+  p.html = () => el.shadowRoot.innerHTML;
+  p.now = () => ({
+    view: el._view, path: p.path(), selected: el._selected, pane: el.getAttribute("data-pane"),
+  });
+  p.route();
+  if (load) { await el._loadDashboards(); await settle(); }
+  p.scrolled.length = 0;
+  return p;
+};
+const out = {};
+
+// 1. Opening, and opening what is open.
+{
+  const p = await page();
+  p.click("[data-checkup]");
+  await settle();
+  out.opened = { pushed: p.pushed, events: p.events, asked: p.asked("checkup"), ...p.now() };
+  p.click("[data-checkup]");
+  await settle();
+  out.openedTwice = { pushed: p.pushed.length, asked: p.asked("checkup") };
+}
+
+// 2. Back and forward; the dashboard is as it was left.
+{
+  const p = await page();
+  Object.assign(p.el, {
+    _query: "lamp", _open: "r1", _compareMode: true,
+    _compareSelection: [{ revision: "r1", label: "m" }],
+  });
+  globalThis.scrollY = 640;
+  p.click("[data-checkup]");
+  await settle();
+  const loads = p.asked("history");
+  p.scrolled.length = 0;
+  p.go(-1);
+  await settle();
+  out.back = {
+    ...p.now(), query: p.el._query, open: p.el._open, compare: p.el._compareSelection.length,
+    reloaded: p.asked("history") - loads, scrolled: [...p.scrolled],
+  };
+  const before = p.asked("checkup");
+  p.go(1);
+  p.route();
+  p.route();
+  await settle();
+  out.forward = { ...p.now(), asked: p.asked("checkup") - before, pushed: p.pushed.length };
+}
+
+// 3. The same address again leaves everything alone.
+{
+  const p = await page();
+  const dialog = p.el.shadowRoot.querySelector("dialog.describe");
+  dialog.showModal();
+  const calls = p.calls.length;
+  p.route();
+  out.same = { open: dialog.open, calls: p.calls.length - calls, view: p.el._view };
+}
+
+// 4. The ways out: button, arrow, the selected row, another row.
+out.left = {};
+for (const [name, leave] of Object.entries({
+  button: (p) => p.click("[data-leave]"),
+  arrow: (p) => p.click(".back"),
+  same: (p) => p.el._pick("a"),
+  other: (p) => p.el._pick("b"),
+})) {
+  const p = await page();
+  globalThis.scrollY = 300;
+  p.click("[data-checkup]");
+  await settle();
+  p.scrolled.length = 0;
+  leave(p);
+  const atOnce = p.el._view;
+  await settle(); await settle(); await settle();
+  out.left[name] = {
+    ...p.now(), atOnce, depth: p.depth(), replaced: p.replaced.length, scrolled: [...p.scrolled],
+  };
+}
+
+// 5. The same from an address nobody of ours has put there.
+out.direct = {};
+for (const [name, leave] of Object.entries({
+  button: (p) => p.click("[data-leave]"),
+  arrow: (p) => p.click(".back"),
+  other: (p) => p.el._pick("b"),
+})) {
+  const p = await page("/check");
+  const loaded = { ...p.now(), checks: p.asked("checkup"), html: p.html() };
+  leave(p);
+  await settle(); await settle(); await settle();
+  out.direct[name] = {
+    loaded, ...p.now(), depth: p.depth(), replaced: p.replaced, events: p.events,
+  };
+}
+
+// 6. One column: opened from the list, or from a dashboard.
+out.column = {};
+for (const pane of ["list", "detail"]) {
+  for (const way of [".back", "[data-leave]"]) {
+    const p = await page();
+    p.oneColumn = true;
+    p.el._pane = pane;
+    p.el._render();
+    globalThis.scrollY = 90;
+    p.click("[data-checkup]");
+    await settle();
+    const during = p.el.getAttribute("data-pane");
+    const arrow = /Back to ([^"]*)"\\s+aria-label/.exec(p.html())[1];
+    p.scrolled.length = 0;
+    p.click(way);
+    await settle(); await settle(); await settle();
+    out.column[pane + way] = { during, arrow, pane: p.now().pane, scrolled: p.scrolled.at(-1) };
+  }
+}
+
+// 7. The route arrives before anything is loaded: nothing to ask or draw.
+{
+  const p = await page("/check", { load: false });
+  out.early = { view: p.el._view, calls: p.calls.length, html: p.html() };
+}
+
+// 8. A dialog is open when the address changes.
+out.dialogs = {};
+for (const [name, start, open] of [
+  ["restore", "", (el) => el._restoreState("r1", "Back")],
+  ["describe", "", (el) => el._describe("r1")],
+  ["fix", "/check", (el) => el._openFix(null)],
+]) {
+  const p = await page(start);
+  answers.fix_paths = () => ({ dashboards: [{ key: "a", title: "A", stamp: "s", error: null,
+    diff: "+x", views: [{ view: 0, title: "Home", chosen: "home" }] }] });
+  answers.restore_state = () => ({ preview: "+x" });
+  if (!start) { p.click("[data-checkup]"); await settle(); p.go(-1); await settle(); }
+  open(p.el);
+  await settle();
+  const dialog = p.el.shadowRoot.querySelector("dialog[open]");
+  const calls = p.calls.length;
+  if (start) p.el.route = { prefix: HOME, path: "" };
+  else p.go(1);
+  await settle();
+  out.dialogs[name] = {
+    wasOpen: Boolean(dialog), open: dialog?.open, answer: dialog?.returnValue,
+    sent: p.calls.slice(calls).filter((c) => c.type !== "checkup").length,
+    view: p.el._view, busy: p.el._busy,
+  };
+}
+
+// 9. The preview is still out when the address changes, and changes back.
+out.late = {};
+for (const [name, type, start, open] of [
+  ["restore", "restore_state", "", (el) => el._restoreState("r1", "Back")],
+  ["fix", "fix_paths", "/check", (el) => el._openFix(null)],
+]) {
+  const p = await page(start, { held: [type] });
+  open(p.el);
+  p.el.route = { prefix: HOME, path: start ? "" : "/check" };
+  p.el.route = { prefix: HOME, path: start };
+  p.held[0].resolve(answers[type]());
+  await settle();
+  out.late[name] = {
+    open: Boolean(p.el.shadowRoot.querySelector("dialog[open]")),
+    calls: p.asked(type), view: p.el._view,
+  };
+}
+
+// 10. A confirm that was sent finishes, and asks no second question.
+{
+  const p = await page("", { held: ["restore_state"] });
+  p.el._recorded = async () => {};
+  p.el._restoreState("r1", "Back");
+  p.held[0].resolve({ preview: "+x" });
+  await settle();
+  p.el.shadowRoot.querySelector("dialog[open]").close("apply");
+  await settle();
+  const sent = p.held[1].extra.confirm;
+  p.el.route = { prefix: HOME, path: "/check" };
+  p.held[1].resolve({ error: "not recorded", unrecorded_state: true });
+  await settle();
+  out.confirmed = {
+    sent, calls: p.asked("restore_state"), view: p.el._view,
+    open: Boolean(p.el.shadowRoot.querySelector("dialog[open]")),
+  };
+}
+
+// 11. The list selects a dashboard while a fix preview is out.
+{
+  const p = await page("/check", { load: false, held: ["dashboards", "fix_paths"] });
+  const loading = p.el._loadDashboards();
+  p.el._openFix(null);
+  p.held.find((c) => c.type === "dashboards").resolve(answers.dashboards());
+  await loading;
+  const selected = p.el._selected;
+  p.held.find((c) => c.type === "fix_paths").resolve(answers.fix_paths());
+  await settle();
+  out.duringLoad = {
+    selected, scrolled: p.scrolled, view: p.el._view,
+    open: Boolean(p.el.shadowRoot.querySelector("dialog[open]")),
+  };
+}
+
+// 12. Forward while a history is being forgotten: it is gone afterwards.
+{
+  const p = await page("", { held: ["forget"] });
+  p.el._forget();
+  p.held[0].resolve({ states: 1 });
+  await settle();
+  p.el.shadowRoot.querySelector("dialog[open]").close("forget");
+  await settle();
+  p.el.route = { prefix: HOME, path: "/check" };
+  answers.dashboards = () => ({ dashboards: [{ key: "b", title: "Beta", exists: true }] });
+  p.held[1].resolve({});
+  await settle(); await settle(); await settle();
+  p.el._unwatchSilence();
+  out.forgotten = { selected: p.el._selected, view: p.el._view, locked: Boolean(p.el._forgetting) };
+}
+
+// 13. No route, then no browser history either.
+out.bare = [];
+for (const without of [["route"], ["route", "history", "location"]]) {
+  const p = await page();
+  p.el._route = undefined;
+  if (without.includes("history")) { delete globalThis.history; delete globalThis.location; }
+  p.click("[data-checkup]");
+  await settle();
+  const open = p.el._view;
+  p.click("[data-leave]");
+  await settle();
+  out.bare.push({ open, left: p.el._view, touched: p.pushed.length + p.replaced.length });
+}
+
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_address(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_address", _CHECKUP_ADDRESS)
+
+
+_HISTORY = "/dashboard-history"
+_CHECK = "/dashboard-history/check"
+
+
+def test_opening_the_overview_adds_one_entry_and_announces_it(checkup_address):
+    opened = checkup_address["opened"]
+    assert opened["pushed"] == [
+        {"state": {"from": _HISTORY, "dashboardHistory": True}, "path": _CHECK}
+    ]
+    assert opened["events"] == [
+        {"type": "location-changed", "detail": {"replace": False}}
+    ]
+    # Once with the list, once for opening; the route it causes adds none.
+    assert (opened["view"], opened["asked"]) == ("checkup", 2)
+    assert checkup_address["openedTwice"] == {"pushed": 1, "asked": 3}
+
+
+def test_browser_back_returns_to_the_dashboard_as_it_was(checkup_address):
+    assert checkup_address["back"] == {
+        "view": "history", "path": _HISTORY, "selected": "a", "pane": "list",
+        "query": "lamp", "open": "r1", "compare": 1, "reloaded": 0,
+        "scrolled": [640],
+    }
+
+
+def test_browser_forward_opens_the_overview_and_asks_once(checkup_address):
+    forward = checkup_address["forward"]
+    assert (forward["view"], forward["path"]) == ("checkup", _CHECK)
+    assert (forward["asked"], forward["pushed"]) == (1, 1)
+
+
+def test_the_same_address_again_does_nothing(checkup_address):
+    assert checkup_address["same"] == {"open": True, "calls": 0, "view": "history"}
+
+
+@pytest.mark.parametrize("way", ["button", "arrow", "same", "other"])
+def test_leaving_takes_the_entry_back(checkup_address, way):
+    left = checkup_address["left"][way]
+    assert (left["atOnce"], left["view"], left["path"]) == (
+        "history", "history", _HISTORY)
+    assert (left["depth"], left["replaced"]) == (1, 0)
+    assert left["selected"] == ("b" if way == "other" else "a")
+    assert left["scrolled"][-1] == ("top" if way == "other" else 300)
+
+
+@pytest.mark.parametrize("way", ["button", "arrow", "other"])
+def test_loaded_directly_the_overview_stays_until_it_is_left(checkup_address, way):
+    page = checkup_address["direct"][way]
+    loaded = page["loaded"]
+    assert (loaded["view"], loaded["selected"], loaded["pane"]) == (
+        "checkup", "a", "detail")
+    assert loaded["checks"] == 1
+    assert "Back to Alpha &lt;b&gt;</button>" in loaded["html"]
+    # There is no entry of ours to go back to, so the address is replaced.
+    assert (page["view"], page["path"], page["depth"]) == ("history", _HISTORY, 1)
+    assert page["replaced"] == [{"state": None, "path": _HISTORY}]
+    assert page["events"] == [
+        {"type": "location-changed", "detail": {"replace": True}}
+    ]
+
+
+def test_with_one_column_the_arrow_leads_where_the_overview_was_opened(checkup_address):
+    column = checkup_address["column"]
+    assert column["list.back"] == {
+        "during": "detail", "arrow": "the dashboard list", "pane": "list",
+        "scrolled": 90,
+    }
+    assert column["detail.back"] == {
+        "during": "detail", "arrow": "Alpha &lt;b&gt;", "pane": "detail",
+        "scrolled": 90,
+    }
+    # The button names a dashboard and shows it, wherever one came from.
+    assert column["list[data-leave]"]["pane"] == "detail"
+    assert column["list[data-leave]"]["scrolled"] == "top"
+    assert column["detail[data-leave]"]["scrolled"] == 90
+
+
+def test_a_route_before_anything_is_loaded_only_sets_the_view(checkup_address):
+    assert checkup_address["early"] == {"view": "checkup", "calls": 0, "html": ""}
+
+
+@pytest.mark.parametrize("name", ["restore", "describe", "fix"])
+def test_an_open_dialog_is_cancelled_when_the_address_changes(checkup_address, name):
+    assert checkup_address["dialogs"][name] == {
+        "wasOpen": True, "open": False, "answer": "cancel", "sent": 0,
+        "view": "history" if name == "fix" else "checkup", "busy": 0,
+    }
+
+
+@pytest.mark.parametrize("name", ["restore", "fix"])
+def test_a_late_preview_opens_no_dialog_after_the_address_changed(checkup_address, name):
+    late = checkup_address["late"][name]
+    assert (late["open"], late["calls"]) == (False, 1)
+
+
+def test_a_confirm_already_sent_asks_no_second_question(checkup_address):
+    assert checkup_address["confirmed"] == {
+        "sent": True, "calls": 2, "view": "checkup", "open": False,
+    }
+
+
+def test_the_automatic_selection_leaves_the_overview_alone(checkup_address):
+    assert checkup_address["duringLoad"] == {
+        "selected": "a", "scrolled": [], "view": "checkup", "open": True,
+    }
+
+
+def test_a_forgotten_dashboard_is_gone_even_if_the_view_changed(checkup_address):
+    assert checkup_address["forgotten"] == {
+        "selected": "b", "view": "checkup", "locked": False,
+    }
+
+
+def test_without_a_route_or_a_browser_history_the_view_still_changes(checkup_address):
+    assert checkup_address["bare"] == [
+        {"open": "checkup", "left": "history", "touched": 0}] * 2
 
 
 # -- the check grouped like the dashboard list -------------------------------
@@ -11119,11 +11544,12 @@ const away = async (settleWrite, top) => {
   await settle();
   p.el._pick("a");
   p.scrolledTo(top);
+  const before = p.view().scrolls;
   settleWrite(p.calls[1]);
   await settle();
   p.el._onRecorded({ data: { dashboards: ["a"] } });
   await settle();
-  return { error: p.el._error, view: p.el._view, scrolls: p.view().scrolls };
+  return { error: p.el._error, view: p.el._view, scrolls: p.view().scrolls - before };
 };
 const someFailed = (call) => call.resolve({ applied: true, dashboards: [
   { key: "a", title: "Alpha", applied: true, error: null },

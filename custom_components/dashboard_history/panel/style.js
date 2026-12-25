@@ -493,6 +493,7 @@ export const STYLE = `
     gap: 8px 12px;
   }
   .checkhead h2 { margin: 0; font-size: 18px; }
+  .leave { max-width: 100%; margin-bottom: 12px; overflow-wrap: anywhere; }
   .checkhead h3 { margin: 0; font-size: 15px; min-width: 0; }
   .entry-check { padding: 12px 16px; }
   .entry-check p { margin: 4px 0; }

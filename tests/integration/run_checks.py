@@ -4234,6 +4234,12 @@ async def run_checkup(access: str) -> None:
                 not names(before, one) and names(found, one),
                 str(found.get("translation_placeholders")),
             )
+            check(
+                "its Learn more leads into the dashboard check",
+                found.get("learn_more_url")
+                == "homeassistant://dashboard-history/check",
+                str(found.get("learn_more_url")),
+            )
 
             if found:
                 await socket.call(

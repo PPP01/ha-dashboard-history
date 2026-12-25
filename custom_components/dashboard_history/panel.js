@@ -105,6 +105,11 @@ const partsReady = Promise.all([
 const MODE_KEY = "dashboard-history:mode";
 const MODES = ["simple", "advanced"];
 
+// What follows the panel's own path while the dashboard check is open.
+// Every other address is the history.
+const CHECK_PATH = "/check";
+const isCheck = (route) => route?.path === CHECK_PATH;
+
 // Shown over the main column while anything is in flight, on the same
 // `_busy` the bar's "working..." reads. The bar alone was easy to miss:
 // it says the page is doing something in the one corner nobody is
@@ -249,6 +254,8 @@ class DashboardHistoryPanel extends HTMLElement {
     // main column shows: a dashboard's "history" or the "checkup".
     this._checkup = null;
     this._view = "history";
+    // Where the page stood when the overview was opened, for the way back.
+    this._leftAt = null;
     // Whether the check shows the ignored dashboards too.
     this._showIgnored = false;
     // Which question `_checkup` answers, and the last one that failed,
@@ -706,6 +713,50 @@ class DashboardHistoryPanel extends HTMLElement {
 
   get narrow() {
     return this._narrow;
+  }
+
+  /**
+   * The address, as Home Assistant hands it over: `{ prefix, path }`.
+   *
+   * It follows every `location-changed` and `popstate`, so this is where
+   * Back, Forward and a reload arrive. It may come late, more than once
+   * or, on another frontend, never: only a change of address counts, and
+   * one that asks for the view already shown does nothing.
+   */
+  set route(route) {
+    const before = isCheck(this._route);
+    this._route = route;
+    const check = isCheck(route);
+    if (check === before || check === (this._view === "checkup")) return;
+    if (this._tickets.checkup === 0) {
+      // Nothing is loaded yet, not even the parts this would be drawn
+      // from. `_loadDashboards` asks for the check and draws the page.
+      this._view = check ? "checkup" : "history";
+      return;
+    }
+    if (check) this._openCheckup();
+    else this._leaveCheckup();
+  }
+
+  get route() {
+    return this._route;
+  }
+
+  /**
+   * Whether the address in the browser is the overview's, or null where
+   * nobody has said what this panel's address is.
+   */
+  _addressIsCheck() {
+    const prefix = this._route?.prefix;
+    if (!prefix || !globalThis.history || !globalThis.location) return null;
+    return location.pathname === prefix + CHECK_PATH;
+  }
+
+  /** Home Assistant reads the address again only when it is told to. */
+  _announceAddress(replace) {
+    globalThis.dispatchEvent(
+      new CustomEvent("location-changed", { detail: { replace } }),
+    );
   }
 
   /**
@@ -1470,14 +1521,88 @@ class DashboardHistoryPanel extends HTMLElement {
    * The view is switched before the question goes out, and the answer
    * never switches it: one that arrives after somebody has picked a
    * dashboard must not bring the overview back.
+   *
+   * Also how the panel follows the address there, see `set route`. The
+   * address is then right already and gets no second entry.
+   *
+   * `_pane` is left alone: it says what the history shows with one
+   * column, and so where the way back leads.
    */
   async _openCheckup() {
-    this._view = "checkup";
-    this._pane = "detail";
-    // A preview still being fetched belongs to the page being left.
-    this._claim("write");
+    if (this._view !== "checkup") {
+      this._leftAt = {
+        key: this._selected, listOnly: this._listOnly(), top: globalThis.scrollY ?? 0,
+      };
+      this._switchView("checkup");
+      if (this._addressIsCheck() === false) {
+        history.pushState(
+          { from: location.pathname, dashboardHistory: true },
+          "",
+          this._route.prefix + CHECK_PATH,
+        );
+        this._announceAddress(false);
+      }
+    }
     this._backToTheTop();
     await this._guardCheckup();
+  }
+
+  /**
+   * Back to the history, as it was left. Does nothing outside the overview.
+   *
+   * The entry `_openCheckup` added is taken back rather than followed by
+   * another one, so that Back does not lead into the overview again. An
+   * entry from elsewhere - a link, a typed address - has nothing of this
+   * panel before it, so there the address is replaced.
+   */
+  _leaveCheckup() {
+    if (this._view !== "checkup") return;
+    this._switchView("history");
+    this._render();
+    // After the page is drawn, or it may be too short to scroll that far.
+    this._scrollBack();
+    if (!this._addressIsCheck()) return;
+    if (history.state?.dashboardHistory) {
+      // Going back, the browser scrolls by itself, to where the page stood
+      // before - and that may be another dashboard by now.
+      globalThis.addEventListener?.(
+        "popstate",
+        () => requestAnimationFrame(() => this._scrollBack()),
+        { once: true },
+      );
+      history.back();
+      return;
+    }
+    // The state stays: Home Assistant marks its first entry there.
+    history.replaceState(history.state, "", this._route.prefix);
+    this._announceAddress(true);
+  }
+
+  /** To where the page was left, or to the top if it shows something else. */
+  _scrollBack() {
+    const { key, listOnly, top } = this._leftAt ?? {};
+    if (key === this._selected && listOnly === this._listOnly())
+      globalThis.scrollTo?.(0, top);
+    else this._backToTheTop();
+  }
+
+  /** Whether one column shows the list and hides the history beside it. */
+  _listOnly() {
+    return this.shadowRoot?.querySelector?.(".mainwrap")?.offsetHeight === 0;
+  }
+
+  /**
+   * What both directions have in common: whatever was under way on the
+   * page being left ends as if somebody had pressed Cancel.
+   */
+  _switchView(view) {
+    this._view = view;
+    // A preview still being fetched opens no dialog, and a confirm that
+    // is out asks no second question.
+    this._claim("write");
+    clearTimeout(this._fixTimer);
+    this._fixTimer = null;
+    this.shadowRoot?.querySelector?.("dialog[open]")?.close("cancel");
   }
 
   /** Ignore or unignore one entry; the server answers with the check anew. */
@@ -1518,13 +1643,11 @@ class DashboardHistoryPanel extends HTMLElement {
    */
   async _openFix(wanted) {
     const mine = this._claim("write");
-    // Going back to the dashboard already selected claims nothing.
-    const stillHere = () => mine() && this._view === "checkup";
     const first = await this._guard(
       () => this._call("fix_paths", { fixes: wanted, confirm: false }),
-      stillHere,
+      mine,
     );
-    if (!stillHere()) return;
+    if (!mine()) return;
     if (!first) {
       this._showBanner(); // `_guard` has drawn the reason
       return;
@@ -1796,28 +1919,29 @@ class DashboardHistoryPanel extends HTMLElement {
    */
   _pick(key) {
     this._pane = "detail";
-    this._view = "history";
-    if (key === this._selected) {
-      this._render();
-      return;
-    }
-    return this._select(key);
+    if (this._view === "checkup") this._leaveCheckup();
+    else if (key === this._selected) this._render();
+    if (key !== this._selected) return this._select(key);
   }
 
   async _select(key) {
-    this._view = "history";
     const mine = this._claim("changes");
     this._claim("detail"); // the open row went with the old selection
     // And so did any preview that was fetched for it. See `_confirm`:
     // the request that writes used to read `this._selected` a second
     // time, long after the diff somebody approved was built.
-    this._claim("write");
+    //
+    // Not while the overview is shown. The list then selects a dashboard
+    // for later, by itself, and a fix somebody has asked for in the
+    // meantime is about none of this. Nor may the page jump.
+    const visible = this._view !== "checkup";
+    if (visible) this._claim("write");
     this._claim("search"); // and any walk over the old dashboard's history
     this._selected = key;
     // Before the history is asked for, not after it arrives: the point
     // is that the answer is drawn where somebody is looking, and by the
     // time it lands they have been staring at grey for a second.
-    this._backToTheTop();
+    if (visible) this._backToTheTop();
     this._open = null;
     this._clearDetail();
     this._detailCache.clear();
@@ -3595,7 +3719,11 @@ class DashboardHistoryPanel extends HTMLElement {
       // person had moved on to. The lock screen makes that click
       // impossible from now on; the fence stays because a fence enforced
       // only by a screen is not a fence.
-      if (!mine()) return;
+      //
+      // By dashboard, not by `mine`: Back and Forward work through the
+      // lock, and switching the view gives the slot away. What was
+      // forgotten has to leave the page all the same.
+      if (this._selected !== asked) return;
       if (done?.error) this._error = done.error;
       this._selected = null;
       // You just removed what you were looking at. _loadDashboards
@@ -4171,7 +4299,11 @@ class DashboardHistoryPanel extends HTMLElement {
    * tool to look at.
    */
   _selectedTitle() {
-    if (this._view === "checkup") return "Dashboard check";
+    return this._view === "checkup" ? "Dashboard check" : this._dashboardTitle();
+  }
+
+  /** The selected dashboard by name, whatever the main column shows. */
+  _dashboardTitle() {
     if (!this._selected) return "";
     const dashboard = (this._dashboards ?? []).find((d) => d.key === this._selected);
     return dashboard?.title || this._selected;
@@ -4189,6 +4321,7 @@ class DashboardHistoryPanel extends HTMLElement {
         latest: this._latestCheckup(),
         group: (entries) => this._grouped(entries),
         recorded: this._dashboards ?? [],
+        backTo: this._dashboardTitle(),
       });
     if (!this._selected)
       return this._dashboards === null
@@ -4652,7 +4785,11 @@ class DashboardHistoryPanel extends HTMLElement {
     // The overview is something to show without any dashboard.
     const overview = this._view === "checkup";
     const detail = overview || Boolean(this._selected);
-    this.setAttribute?.("data-pane", detail ? this._pane : "list");
+    const pane = detail ? this._pane : "list";
+    this.setAttribute?.("data-pane", overview ? "detail" : pane);
+    // The arrow leaves the overview for where it was opened.
+    const backTo = escape(overview && this._selected && pane === "detail"
+      ? this._dashboardTitle() : "the dashboard list");
     // The next line replaces every node, including any the diff watcher
     // is holding. Here and not at the top of this method: a render that
     // turned back at the open-dialog guard above has replaced nothing,
@@ -4671,8 +4808,8 @@ class DashboardHistoryPanel extends HTMLElement {
            </button>`
         : ""}
         ${detail
-        ? `<button class="back" data-back="1" title="Back to the dashboard list"
-                   aria-label="Back to the dashboard list">
+        ? `<button class="back" data-back="1" title="Back to ${backTo}"
+                   aria-label="Back to ${backTo}">
              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                <path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4-4.6-4.6z"/>
              </svg>
@@ -4756,9 +4893,16 @@ class DashboardHistoryPanel extends HTMLElement {
       );
     onClick(".menu", () => this._toggleHassMenu());
     onClick(".back", () => {
+      if (this._view === "checkup") {
+        this._leaveCheckup();
+        return;
+      }
       this._pane = "list";
       this._render();
     });
+    // Names the selected dashboard, so that is what it shows, also with
+    // one column and the overview opened from the list.
+    onClick("[data-leave]", () => this._pick(this._selected));
     onClick(".dash", (element) => this._pick(element.dataset.key));
     onClick(".change", (element) => this._expand(element.dataset.revision));
     onClick("[data-state]", (element, event) => {
