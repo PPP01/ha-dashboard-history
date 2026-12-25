@@ -139,6 +139,9 @@ def test_what_is_not_recorded_and_why():
     # Home Assistant moved the default dashboard there; `_default` stays empty.
     assert "_default" not in checkup.unrecorded([*states, ("lovelace", "ok", True)])
     assert checkup.unrecorded([("a/b", "yaml", False)]) == {"a/b": "yaml"}
+    # Home Assistant cannot open it, so no edit would ever start the recording.
+    assert checkup.unrecorded([("a/b", "never_saved", False)]) == {"a/b": "unsafe_key"}
+    assert checkup.unrecorded([("a/b", "failed", False)]) == {}
 
 
 def test_the_default_dashboard_is_not_named_while_it_was_never_saved():

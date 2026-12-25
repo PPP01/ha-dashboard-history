@@ -181,10 +181,12 @@ def unrecorded(states: list[tuple[str, str, bool]]) -> dict[str, str]:
     for key, status, safe in states:
         if key == _DEFAULT_KEY and (migrated or status == "never_saved"):
             continue
-        if status in ("yaml", "never_saved"):
+        if status == "yaml":
             reasons[key] = status
-        elif status == "ok" and not safe:
+        elif status in ("ok", "never_saved") and not safe:
             reasons[key] = "unsafe_key"
+        elif status == "never_saved":
+            reasons[key] = status
     return reasons
 
 
