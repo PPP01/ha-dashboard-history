@@ -31,7 +31,7 @@
     },
     "dashboard_hints": {
       "title": "Some dashboards can be set up better for undo",
-      "description": "Hints found: {count}, in these dashboards: {dashboards}.\n\nViews without a URL path of their own are only known by their position. Once views are moved, added or deleted, Dashboard History can no longer take back single changes there.\n\nOpen the Dashboard History panel and choose **Dashboard check** to fix this or to hide a dashboard. Your dashboards themselves work fine, and this message disappears once nothing is left."
+      "description": "Hints found: {count}, in these dashboards: {dashboards}.\n\nViews without a URL path of their own are only known by their position, so you may not be able to undo single changes later, such as an edited or deleted card.\n\nIn the Dashboard History panel, open the **Dashboard check** to fix this, or ignore a dashboard there. Your dashboards themselves work fine, and this message disappears once nothing is left."
     }
   },
   "entity": {

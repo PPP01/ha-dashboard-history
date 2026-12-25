@@ -9946,6 +9946,11 @@ const data = {
     { key: "_default", title: "Overview", reason: "never_saved", hidden: false },
   ],
 };
+const shared = { checked: true, failed: [], unrecorded: [], dashboards: [
+  { key: "s", title: "Shared", hidden: false, hints: [
+    hint(2, "<b>t</b>", "duplicate_path", "<i>p</i>"),
+  ] },
+] };
 const nothing = { checked: true, failed: [], dashboards: [], unrecorded: [] };
 const reason = (name) => check.renderCheckup({
   ...nothing,
@@ -9968,6 +9973,9 @@ console.log(JSON.stringify({
   noLine: check.renderHintLine(0),
   oneHint: check.renderHintLine(1),
   twoHints: check.renderHintLine(2),
+  shared: check.renderCheckup(shared),
+  missingOnly: check.renderHints(data.dashboards[1]),
+  twoRows: check.renderHints(data.dashboards[0]),
   neverSaved: reason("never_saved"),
   yaml: reason("yaml"),
   unsafeKey: reason("unsafe_key"),
@@ -10000,11 +10008,45 @@ def test_the_overview_counts_views_from_one(checkup_markup):
     assert "view 1" in checkup_markup["overview"]
 
 
-def test_the_overview_says_what_is_wrong_and_what_is_suggested(checkup_markup):
-    html = checkup_markup["overview"]
-    assert "(view 1) has no URL path." in html
-    assert "View 10 shares the URL path &quot;x&quot; with an earlier view." in html
-    assert "Suggested path: home" in html
+def _in_order(html, *parts):
+    text = re.sub(r"<[^>]+>", "", html)
+    text = " ".join(text.split())
+    at = [text.find(part) for part in parts]
+    assert -1 not in at and at == sorted(at), (parts, text)
+
+
+def test_a_missing_path_says_problem_consequence_and_solution(checkup_markup):
+    _in_order(
+        checkup_markup["missingOnly"],
+        "&quot;One&quot; (view 1) has no URL path.",
+        "Without one, you may not be able to undo single changes later, "
+        "such as an edited or deleted card.",
+        "Solution: Give this view a URL path. Suggestion: home",
+    )
+
+
+def test_a_shared_path_says_problem_consequence_and_solution(checkup_markup):
+    _in_order(
+        checkup_markup["shared"],
+        "(view 3) has the same URL path as an earlier view: &lt;i&gt;p&lt;/i&gt;.",
+        "Because of this, you cannot undo single changes to this dashboard, "
+        "such as an edited or deleted card.",
+        "Solution: Give this view a URL path of its own. Suggestion: home",
+    )
+    assert "<i>" not in checkup_markup["shared"]
+    assert "<b>" not in checkup_markup["shared"]
+
+
+def test_the_editor_is_a_plain_link_and_its_hint_stands_once(checkup_markup):
+    html = checkup_markup["twoRows"]
+    assert html.count("Set URL path…</button>") == 2
+    assert 'aria-label="Set URL path… view 1 of Alpha"' in html
+    assert "Fix…" not in checkup_markup["overview"]
+    assert '<a href="/a/0?edit=1"' in html
+    text = re.sub(r"<[^>]+>", "", html)
+    assert text.count(
+        "In the editor, click the pencil next to the view's name and fill in URL."
+    ) == 1
 
 
 def test_a_title_is_text_and_never_markup(checkup_markup):
@@ -10042,16 +10084,31 @@ def test_the_line_above_the_history_only_stands_where_there_is_something(checkup
 
 def test_a_dashboard_without_a_configuration_says_when_recording_starts(checkup_markup):
     # Also what a deleted configuration leaves behind, so "never saved" would be untrue.
-    assert "it has no saved configuration" in checkup_markup["neverSaved"]
-    assert "starts with the next edit" in checkup_markup["neverSaved"]
+    _in_order(
+        checkup_markup["neverSaved"],
+        "It has no saved configuration.",
+        "It is not recorded. Recording starts with the next edit.",
+    )
 
 
 def test_a_yaml_dashboard_says_why_it_is_not_recorded(checkup_markup):
-    assert "it is kept in a YAML file" in checkup_markup["yaml"]
+    _in_order(
+        checkup_markup["yaml"],
+        "It is kept in a YAML file.",
+        "Dashboard History cannot write to that file, so it is not recorded. "
+        "Nothing to do.",
+    )
 
 
-def test_an_unsafe_url_says_why_it_is_not_recorded(checkup_markup):
-    assert "cannot be used as a file name" in checkup_markup["unsafeKey"]
+def test_an_unsafe_url_says_what_can_be_done(checkup_markup):
+    _in_order(
+        checkup_markup["unsafeKey"],
+        "Home Assistant cannot open this dashboard.",
+        "Its URL contains characters that are not allowed, such as /. "
+        "It is not recorded.",
+        "Solution: The URL cannot be changed afterwards. Delete the dashboard "
+        "if you do not need it, or create it again with a valid URL.",
+    )
 
 
 _CHECKUP_BEHAVIOUR = """

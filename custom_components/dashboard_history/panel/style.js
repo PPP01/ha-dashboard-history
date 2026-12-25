@@ -502,8 +502,8 @@ export const STYLE = `
     padding-top: 8px;
     border-top: 1px solid var(--divider-color, #e0e0e0);
   }
-  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  a.act { display: inline-block; text-decoration: none; }
+  .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; }
+  .acts a { color: var(--primary-color, #03a9f4); }
   .fixdash { margin-bottom: 20px; overflow-wrap: anywhere; }
   .fixdash h3 { margin: 0; font-size: 15px; }
   .fixrow {
@@ -556,7 +556,7 @@ export const STYLE = `
   }
   .item .label { flex: 1 1 auto; }
   .item .where { color: var(--secondary-text-color, #727272); font-size: 12px; }
-  button.act, a.act {
+  button.act {
     padding: 6px 14px;
     border: 0;
     border-radius: 4px;
@@ -565,7 +565,7 @@ export const STYLE = `
     font: inherit;
     cursor: pointer;
   }
-  button.act.ghost, a.act.ghost {
+  button.act.ghost {
     background: none;
     color: var(--primary-color, #03a9f4);
     border: 1px solid var(--divider-color, #e0e0e0);

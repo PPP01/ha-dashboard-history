@@ -33,23 +33,43 @@ export const renderHintLine = (count) =>
        </div>`
     : "";
 
+// Always in this order: what is wrong, what it means, what to do. The first
+// two hold markup, so whatever goes into them is escaped on the way in.
 const SENTENCES = {
-  missing_path: (name) =>
-    `${name} has no URL path. Once views are moved, added or deleted, `
-    + "single changes to this dashboard can no longer be undone.",
-  duplicate_path: (name, path) =>
-    `${name} shares the URL path "${path}" with an earlier view. `
-    + "Single changes to this dashboard cannot be undone.",
+  missing_path: (name) => ({
+    problem: `${escape(name)} has no URL path.`,
+    meaning: "Without one, you may not be able to undo single changes later, "
+      + "such as an edited or deleted card.",
+    solution: "Give this view a URL path.",
+  }),
+  duplicate_path: (name, path) => ({
+    problem: `${escape(name)} has the same URL path as an earlier view: <code>${escape(path)}</code>.`,
+    meaning: "Because of this, you cannot undo single changes to this dashboard, "
+      + "such as an edited or deleted card.",
+    solution: "Give this view a URL path of its own.",
+  }),
 };
 
 const REASONS = {
-  never_saved:
-    "Not recorded: it has no saved configuration. Recording starts with the next edit.",
-  yaml:
-    "Not recorded: it is kept in a YAML file, which Dashboard History cannot write back.",
-  unsafe_key:
-    "Not recorded: its URL holds characters that cannot be used as a file name.",
+  never_saved: {
+    problem: "It has no saved configuration.",
+    meaning: "It is not recorded. Recording starts with the next edit.",
+  },
+  yaml: {
+    problem: "It is kept in a YAML file.",
+    meaning: "Dashboard History cannot write to that file, so it is not recorded. "
+      + "Nothing to do.",
+  },
+  unsafe_key: {
+    problem: "Home Assistant cannot open this dashboard.",
+    meaning: "Its URL contains characters that are not allowed, such as "
+      + "<code>/</code>. It is not recorded.",
+    solution: "The URL cannot be changed afterwards. Delete the dashboard if you "
+      + "do not need it, or create it again with a valid URL.",
+  },
 };
+
+const solutionLine = (text) => `<p><strong>Solution:</strong> ${text}</p>`;
 
 // Every button names its dashboard for a screen reader: a page of them
 // would otherwise read as "Hide, Hide, Hide".
@@ -63,17 +83,32 @@ const viewName = ({ title, view }) =>
 
 const renderHint = (dashboard, hint) => {
   const name = viewName(hint);
+  const said = SENTENCES[hint.rule]?.(name, hint.path);
   const where = escape(`view ${hint.view + 1} of ${dashboard.title}`);
   return `<li>
-      <p>${escape(SENTENCES[hint.rule]?.(name, hint.path) ?? name)}</p>
-      <p class="muted">Suggested path: ${escape(hint.suggestion)}</p>
+      <p><strong>${said?.problem ?? escape(name)}</strong></p>
+      ${said ? `<p>${said.meaning}</p>` : ""}
+      ${solutionLine(`${said ? `${said.solution} ` : ""}Suggestion: <code>${escape(hint.suggestion)}</code>`)}
       <div class="acts">
         <button class="act" data-fix="${escape(dashboard.key)}" data-view="${escape(hint.view)}"
-                aria-label="Fix… ${where}">Fix…</button>
-        <a class="act ghost" href="${escape(hint.edit_url)}"
+                aria-label="Set URL path… ${where}">Set URL path…</button>
+        <a href="${escape(hint.edit_url)}"
            aria-label="Open in editor: ${where}">Open in editor</a>
       </div>
     </li>`;
+};
+
+/** The hints of one dashboard, and once below them the way in the editor. */
+export const renderHints = (dashboard) =>
+  `<ul class="hintlist">${dashboard.hints.map((h) => renderHint(dashboard, h)).join("")}</ul>
+   <p class="muted">In the editor, click the pencil next to the view's name and fill in <strong>URL</strong>.</p>`;
+
+const renderReason = (reason) => {
+  const said = REASONS[reason];
+  if (!said) return `<p class="muted">Not recorded.</p>`;
+  return `<p><strong>${said.problem}</strong></p>
+     <p>${said.meaning}</p>
+     ${said.solution ? solutionLine(said.solution) : ""}`;
 };
 
 const entryCard = (entry, what, body) =>
@@ -128,15 +163,11 @@ export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => 
         : allClear ? "Nothing to fix. Every recorded view has a URL path of its own." : "");
   const hinted = data.dashboards
     .filter((d) => !d.hidden && d.hints.length)
-    .map((d) =>
-      entryCard(d, "hints",
-        `<ul class="hintlist">${d.hints.map((h) => renderHint(d, h)).join("")}</ul>`))
+    .map((d) => entryCard(d, "hints", renderHints(d)))
     .join("");
   const unrecorded = data.unrecorded
     .filter((u) => !u.hidden)
-    .map((u) =>
-      entryCard(u, "unrecorded",
-        `<p class="muted">${escape(REASONS[u.reason] ?? "Not recorded.")}</p>`))
+    .map((u) => entryCard(u, "unrecorded", renderReason(u.reason)))
     .join("");
   const hidden = [
     ...data.dashboards.filter((d) => d.hidden).map((d) => [d, "hints"]),

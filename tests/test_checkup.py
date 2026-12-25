@@ -135,12 +135,19 @@ def test_the_editor_is_reached_by_number():
 def test_what_is_not_recorded_and_why():
     states = [("_default", "never_saved", True), ("y", "yaml", True), ("a/b", "ok", False),
               ("fine", "ok", True), ("broken", "failed", True)]
-    assert checkup.unrecorded(states) == {
-        "_default": "never_saved", "y": "yaml", "a/b": "unsafe_key",
-    }
+    assert checkup.unrecorded(states) == {"y": "yaml", "a/b": "unsafe_key"}
     # Home Assistant moved the default dashboard there; `_default` stays empty.
     assert "_default" not in checkup.unrecorded([*states, ("lovelace", "ok", True)])
     assert checkup.unrecorded([("a/b", "yaml", False)]) == {"a/b": "yaml"}
+
+
+def test_the_default_dashboard_is_not_named_while_it_was_never_saved():
+    # Home Assistant builds that page itself; there is nothing anybody can do.
+    never = [("_default", "never_saved", True)]
+    assert checkup.unrecorded(never) == {}
+    assert checkup.unrecorded([*never, ("lovelace", "ok", True)]) == {}
+    assert checkup.unrecorded([("_default", "yaml", True)]) == {"_default": "yaml"}
+    assert checkup.unrecorded([("mine", "never_saved", True)]) == {"mine": "never_saved"}
 
 
 def test_an_ignored_notice_returns_only_for_something_new():

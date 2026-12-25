@@ -193,7 +193,7 @@ export const DIALOGS = `
     </div>
   </dialog>
   <dialog class="fix" aria-labelledby="fix-heading">
-    <h2 id="fix-heading">Add URL paths</h2>
+    <h2 id="fix-heading">Set URL paths</h2>
     <div class="body" data-fix-body></div>
     <p class="fixerror" role="alert" data-fix-failed></p>
     <div class="actions">

@@ -4274,10 +4274,46 @@ async def run_checkup(access: str) -> None:
             )
 
             await _check_fixing_paths(access, socket, one, two)
+            await _check_deleting_unusable_url(socket)
         finally:
             # Valid again, or the next run would find nothing new.
             await save(one, "home")
             await save(two, "home")
+
+
+async def _check_deleting_unusable_url(socket) -> None:
+    """The dashboard check says such a dashboard can be deleted.
+
+    Home Assistant's dialog never allows that URL, only the API does.
+    """
+    key = "dh-checkup-bad/url"
+
+    async def mine() -> dict:
+        listed = (await socket.call("lovelace/dashboards/list")) or []
+        return next((d for d in listed if d.get("url_path") == key), {})
+
+    async def delete() -> None:
+        if entry := await mine():
+            await socket.call("lovelace/dashboards/delete", dashboard_id=entry["id"])
+
+    if not await mine():
+        await socket.call(
+            "lovelace/dashboards/create", url_path=key, title="Checkup Bad URL"
+        )
+    try:
+        await socket.call(
+            "lovelace/config/save", url_path=key, config={"views": []}
+        )
+        answer = await socket.call("dashboard_history/checkup")
+        reasons = {entry["key"]: entry["reason"] for entry in answer["unrecorded"]}
+        await delete()
+        check(
+            "a dashboard with an unusable URL is named and can be deleted",
+            reasons.get(key) == "unsafe_key" and not await mine(),
+            str(reasons),
+        )
+    finally:
+        await delete()
 
 
 async def _check_fixing_paths(access: str, socket, one: str, two: str) -> None:

@@ -172,12 +172,14 @@ def unrecorded(states: list[tuple[str, str, bool]]) -> dict[str, str]:
     """Which dashboards have no history, and why.
 
     A dashboard that failed to load is an error, not a reason, and is left
-    out. So is `_default` once `lovelace` exists: it stays empty for good.
+    out. So is `_default` once `lovelace` exists, where it stays empty for
+    good, and while it has no configuration: Home Assistant builds that
+    page itself, so there is nothing anybody could do about it.
     """
     migrated = any(key == _MIGRATED_KEY for key, _, _ in states)
     reasons = {}
     for key, status, safe in states:
-        if key == _DEFAULT_KEY and migrated:
+        if key == _DEFAULT_KEY and (migrated or status == "never_saved"):
             continue
         if status in ("yaml", "never_saved"):
             reasons[key] = status
