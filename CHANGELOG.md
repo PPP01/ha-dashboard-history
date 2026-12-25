@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+The dashboard check is easier to read and to leave, and you can fix hints
+right above a dashboard's history. Nothing breaks: dashboards you had
+hidden are now listed as ignored.
+
+### Dashboard check (#53, #54, #55, #56, #57, #59, #60)
+
+- Every hint now says what is wrong, what it means and what to do, and
+  where to type the path in Home Assistant's editor. **Fix…** is now
+  **Set URL path…**. The Repairs entry is reworded to match, and its
+  link opens the check.
+- **Hide** is now **Ignore**, as in Home Assistant. A notice at the top
+  says how many dashboards are ignored and shows them.
+- The check has a way back: a **Back to …** button on top, and the
+  browser's Back button. It has an address of its own, so a reload stays
+  there.
+- The line above a dashboard's history unfolds into its hints. You can
+  set the paths or ignore the dashboard without leaving the history.
+- Dashboards your sidebar does not show are grouped under **Not in the
+  sidebar**. Each card shows the dashboard's key and a link to open it,
+  and a card with hints shows when it last changed.
+- Hint numbers have a new badge. The folded **Not in the sidebar** group
+  in the dashboard list adds up its hints and unsaved changes.
+
+### Fixed (#58)
+
+- The check no longer names the built-in Overview while it has no saved
+  configuration. It promised recording from the next edit, but current
+  versions of Home Assistant offer no editor for that page.
+- A dashboard whose URL Home Assistant cannot open is now named as such,
+  also before its first save.
+
 ## v0.13.0
 
 A new dashboard check finds views that undo cannot rely on, and can fix

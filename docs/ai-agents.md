@@ -48,7 +48,8 @@ When you create a view, give it a `path` of its own right away. To fix
 existing ones:
 
 1. Call `dashboard_history.checkup` to see which views are affected.
-   Leave entries with `hidden: true` alone unless asked.
+   Leave entries with `hidden: true` alone unless asked; the panel
+   calls these "ignored".
 2. Call `dashboard_history.fix_paths` without `confirm`. You get, per
    dashboard, the `diff`, a `stamp` and `costs_undo`.
 3. Tell the person what would change. Where `costs_undo` is `true`,

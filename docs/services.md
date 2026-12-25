@@ -89,8 +89,8 @@ Any action that writes to a dashboard or rewrites history (`restore_state`, `und
 `checkup` answers with:
 - `checked` — `false` if the dashboards could not be checked right now; the lists are then empty.
 - `failed` — titles of dashboards that could not be read.
-- `dashboards` — every dashboard with hints, and every hidden one: `key`, `title`, `hidden`, and `hints`. A hint holds `rule` (`missing_path` or `duplicate_path`), `view` (position, counted from 0), `title`, `path`, `suggestion` and `edit_url`.
-- `unrecorded` — dashboards without a history: `key`, `title`, `reason` and `hidden`. The reason is `never_saved` (no saved configuration), `yaml` (kept in a YAML file) or `unsafe_key` (the URL cannot be a file name).
+- `dashboards` — every dashboard with hints, and every hidden one (the panel calls these "ignored"): `key`, `title`, `hidden`, and `hints`. A hint holds `rule` (`missing_path` or `duplicate_path`), `view` (position, counted from 0), `title`, `path`, `suggestion` and `edit_url`.
+- `unrecorded` — dashboards without a history: `key`, `title`, `reason` and `hidden`. The reason is `never_saved` (no saved configuration), `yaml` (kept in a YAML file) or `unsafe_key` (the URL holds characters such as `/`, and Home Assistant cannot open the dashboard). The built-in Overview (`_default`) is left out while it has no saved configuration.
 
 `fix_paths` is used twice:
 
@@ -103,7 +103,7 @@ A new path may hold letters without accents, digits, `-` and `_`. It must not be
 
 Dashboards are written one after the other, each completely or not at all. The current state is recorded first; there is no override if that fails. The answer lists `applied` and `error` for **each** dashboard. The action raises an error only if none was written, so check every entry.
 
-Hiding a dashboard's hints is done in the panel; there is no action for it.
+Ignoring a dashboard is done in the panel; there is no action for it.
 
 ---
 
