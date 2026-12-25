@@ -75,7 +75,8 @@ let UNRECORDED, unrecordedChip, recordButton;
 let DIALOGS;
 let renderSimple, steps, spanOf;
 let splitBySidebar, defaultPanelPath, arrangementFrom;
-let hintCount, hintFold, renderCheckupButton, renderHintLine, renderCheckup;
+let hintCount, hintFold, renderHintBadge, renderCheckupButton, renderHintLine,
+  renderCheckup;
 let renderFixPreview, renderFixResult;
 
 const partsReady = Promise.all([
@@ -94,7 +95,10 @@ const partsReady = Promise.all([
   ({ DIALOGS } = dialogs);
   ({ renderSimple, steps, spanOf } = simple);
   ({ splitBySidebar, defaultPanelPath, arrangementFrom } = sidebar);
-  ({ hintCount, hintFold, renderCheckupButton, renderHintLine, renderCheckup } = checkup);
+  ({
+    hintCount, hintFold, renderHintBadge, renderCheckupButton, renderHintLine,
+    renderCheckup,
+  } = checkup);
   ({ renderFixPreview, renderFixResult } = checkup);
 });
 
@@ -3846,25 +3850,35 @@ class DashboardHistoryPanel extends HTMLElement {
     );
   }
 
-  _renderDashboard(d) {
-    // A deleted dashboard has nothing left to put a version on, so it
-    // is never marked, whatever the record says. A record without the
-    // count (an older server) reads as zero and is not marked either.
-    const pending = d.exists ? Number(d.unversioned) || 0 : 0;
+  /**
+   * What a row shows beside its title, and what a group adds up. A
+   * deleted dashboard has nothing left to put a version or a path on, so
+   * it is never marked, whatever the record says. A record without the
+   * count (an older server) reads as zero and is not marked either.
+   */
+  _marks(d) {
+    if (!d.exists) return { pending: 0, hints: 0 };
+    return {
+      pending: Number(d.unversioned) || 0,
+      hints: hintCount(this._checkup, d.key),
+    };
+  }
+
+  _pendingChip(pending) {
+    if (!pending) return "";
     const unsaved = `${pending === 1 ? "change" : "changes"} not saved as a version yet`;
-    const chip = pending
-      ? `<span class="pending" title="${pending} ${unsaved}">${pending}<span class="sr"> ${unsaved}</span></span>`
-      : "";
-    const count = hintCount(this._checkup, d.key);
-    const said = `${count} ${count === 1 ? "hint" : "hints"} in the dashboard check`;
-    const mark = count
-      ? `<span class="hintmark" title="${said}"><span aria-hidden="true">! ${count}</span><span class="sr"> ${said}</span></span>`
-      : "";
+    return `<span class="pending" title="${pending} ${unsaved}">${pending}<span class="sr"> ${unsaved}</span></span>`;
+  }
+
+  _renderDashboard(d) {
+    const { pending, hints } = this._marks(d);
     return `
         <button class="dash${d.exists ? "" : " deleted"}${pending ? " untidy" : ""}" data-key="${escape(d.key)}"
                 aria-current="${this._view !== "checkup" && d.key === this._selected}">
-          <span>${escape(d.title)}${d.exists ? "" : '<span class="gone">deleted</span>'}${chip}${mark}</span>
-          <span class="key">${escape(d.key)}</span>
+          <span class="what">
+            <span>${escape(d.title)}${d.exists ? "" : '<span class="gone">deleted</span>'}${this._pendingChip(pending)}</span>
+            <span class="key">${escape(d.key)}</span>
+          </span>${renderHintBadge(hints)}
         </button>`;
   }
 
@@ -3879,13 +3893,22 @@ class DashboardHistoryPanel extends HTMLElement {
    *
    * A fold whose dashboard is the one on screen opens itself, or the
    * page would show a history belonging to nothing visible.
+   *
+   * The heading adds up what its rows show, folded or not, so that the
+   * numbers in sight come to the total on the dashboard check.
    */
   _fold(kind, label, dashboards) {
     if (!dashboards.length) return "";
     const open =
       this._foldOpen[kind] || dashboards.some((d) => d.key === this._selected);
+    const sum = { pending: 0, hints: 0 };
+    for (const d of dashboards) {
+      const { pending, hints } = this._marks(d);
+      sum.pending += pending;
+      sum.hints += hints;
+    }
     return `<details class="fold ${kind}" data-fold="${kind}" ${open ? "open" : ""}>
-         <summary>${label} (${dashboards.length})</summary>
+         <summary>${label} (${dashboards.length})${this._pendingChip(sum.pending)}${renderHintBadge(sum.hints)}</summary>
          ${dashboards.map((d) => this._renderDashboard(d)).join("")}
        </details>`;
   }

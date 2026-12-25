@@ -17,12 +17,20 @@ export const hintCount = (data, key = null) =>
     .filter((d) => !d.hidden && (key === null || d.key === key))
     .reduce((sum, d) => sum + d.hints.length, 0);
 
+// A circle with an exclamation mark, the same wherever hints are counted.
+const HINT_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M11 15h2v2h-2zm0-8h2v6h-2zm1-5a10 10 0 1 0 0 20 10 10 0 0 0 0-20m0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16"/></svg>`;
+
+/** A number of hints as icon and number, or nothing when there are none. */
+export const renderHintBadge = (count) => {
+  if (!count) return "";
+  const said = `${count} ${hintWord(count)} in the dashboard check`;
+  return `<span class="hintmark" title="${said}"><span aria-hidden="true">${HINT_ICON}${count}</span><span class="sr"> ${said}</span></span>`;
+};
+
 /** The way into the overview, above the dashboard list. */
 export const renderCheckupButton = (count, active) =>
   `<button class="checkbtn" data-checkup="1" aria-current="${Boolean(active)}">
-     <span>Dashboard check</span>${count
-    ? `<span class="hintmark" aria-hidden="true">${count}</span><span class="sr">, ${count} ${hintWord(count)}</span>`
-    : ""}
+     <span>Dashboard check</span>${renderHintBadge(count)}
    </button>`;
 
 // Always in this order: what is wrong, what it means, what to do. The first
@@ -117,7 +125,7 @@ export const renderHintLine = (dashboard, open) => {
     ? `<button class="act" data-fix-dashboard="${escape(dashboard.key)}">Set all paths of this dashboard…</button>`
     : "";
   return `<details class="hintline" data-key="${escape(hintFold(dashboard.key))}"${open ? " open" : ""}>
-     <summary>${count} ${hintWord(count)} for this dashboard</summary>
+     <summary><span class="hintmark" aria-hidden="true">${HINT_ICON}</span>${count} ${hintWord(count)} for this dashboard</summary>
      <div class="hintbody">
        ${renderHints(dashboard)}
        <div class="acts">

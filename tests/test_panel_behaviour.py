@@ -9926,6 +9926,133 @@ def test_any_other_banner_is_left_alone_on_reconnect(reconnect):
     assert reconnect["otherError"] == {"refreshes": 1, "error": "Something else"}
 
 
+# -- the hint badge and the sums on the folded groups (#53) ------------------
+
+_BADGES = r"""
+const hint = (view) => ({
+  rule: "missing_path", view, title: "Home", path: null, suggestion: "home",
+  edit_url: `/x/${view}?edit=1`,
+});
+const found = (key, n, hidden = false) => ({
+  key, title: key, hidden, hints: Array.from({ length: n }, (_, view) => hint(view)),
+});
+const panelOf = (title, inSidebar) => ({
+  url_path: title, title, component_name: "lovelace",
+  show_in_sidebar: inSidebar, default_visible: true,
+});
+
+const el = new Panel();
+el._render = () => {};
+el._hass = {
+  locale: { language: "en" },
+  panels: {
+    inside: panelOf("inside", true), quiet: panelOf("quiet", true),
+    apart: panelOf("apart", false), loud: panelOf("loud", false),
+    muted: panelOf("muted", false),
+  },
+};
+el._dashboards = [
+  { key: "inside", title: "inside", exists: true, unversioned: 2 },
+  { key: "quiet", title: "quiet", exists: true, unversioned: 0 },
+  { key: "apart", title: "apart", exists: true, unversioned: 3 },
+  { key: "loud", title: "loud", exists: true, unversioned: 1 },
+  { key: "muted", title: "muted", exists: true, unversioned: 0 },
+  { key: "gone", title: "gone", exists: false, unversioned: 5 },
+];
+el._checkup = { checked: true, failed: [], unrecorded: [], dashboards: [
+  found("inside", 2), found("apart", 1), found("loud", 3),
+  found("muted", 4, true),
+] };
+
+const badges = (html) =>
+  [...html.matchAll(/<span class="hintmark"[^>]*><span aria-hidden="true">(<svg[\s\S]*?<\/svg>)(\d+)<\/span><span class="sr">([^<]*)<\/span><\/span>/g)]
+    .map(([, icon, count, said]) => ({ icon, count: Number(count), said }));
+const read = () => {
+  const html = el._renderSide();
+  const summaries = Object.fromEntries(
+    [...html.matchAll(/<details class="fold (\w+)"[^>]*>\s*<summary>([\s\S]*?)<\/summary>/g)]
+      .map(([, kind, inner]) => [kind, {
+        hints: badges(inner).map((b) => b.count),
+        said: badges(inner).map((b) => b.said),
+        pending: [...inner.matchAll(/<span class="pending" title="([^"]*)">(\d+)/g)]
+          .map((m) => [Number(m[2]), m[1]]),
+      }]));
+  const rows = Object.fromEntries(
+    [...html.matchAll(/<button class="dash[^"]*" data-key="(\w+)"[\s\S]*?<\/button>/g)]
+      .map(([row, key]) => [key, badges(row).map((b) => b.count)]));
+  return { html, summaries, rows, all: badges(html) };
+};
+const folded = read();
+el._foldOpen = { apart: true, dead: true };
+const unfolded = read();
+
+const button = badges(/<button class="checkbtn"[\s\S]*?<\/button>/.exec(folded.html)[0]);
+const line = check.renderHintLine(found("inside", 2), false);
+el._checkup = { checked: true, failed: [], unrecorded: [], dashboards: [] };
+el._dashboards.forEach((d) => { d.unversioned = 0; });
+const clean = el._renderSide();
+
+// An answer from before a dashboard was deleted still names it.
+el._checkup = { checked: true, failed: [], unrecorded: [], dashboards: [found("gone", 7)] };
+const stale = el._renderSide();
+
+console.log(JSON.stringify({
+  button, rows: folded.rows, folded: folded.summaries, unfolded: unfolded.summaries,
+  shapes: [...new Set(folded.all.map((b) => b.icon))],
+  text: folded.html,
+  line: { summary: /<summary>([\s\S]*?)<\/summary>/.exec(line)[1], whole: line },
+  clean, stale: badges(stale.slice(stale.indexOf('data-fold="dead"'))),
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def badges(tmp_path_factory):
+    load = 'const check = await import(new URL("./panel/checkup.js", %(url)s).href);\n'
+    return _run_in_node(tmp_path_factory, "badges", load + _BADGES.replace("%", "%%"))
+
+
+def test_the_button_rows_and_groups_wear_the_same_badge(badges):
+    assert badges["button"][0]["said"] == " 6 hints in the dashboard check"
+    assert len(badges["shapes"]) == 1
+    assert 'viewBox="0 0 24 24"' in badges["shapes"][0]
+    assert badges["rows"]["inside"] == [2]
+    assert badges["folded"]["apart"]["said"] == [" 4 hints in the dashboard check"]
+    assert not re.search(r"! \d", badges["text"])
+
+
+def test_the_line_above_the_history_wears_the_icon_without_a_second_number(badges):
+    summary = badges["line"]["summary"]
+    assert summary.startswith('<span class="hintmark" aria-hidden="true">' + badges["shapes"][0])
+    assert summary.endswith("</span>2 hints for this dashboard")
+
+
+def test_the_visible_numbers_add_up_to_the_button(badges):
+    # One ignored dashboard and three outside the sidebar.
+    outside_folds = sum(sum(badges["rows"][key]) for key in ("inside", "quiet"))
+    groups = sum(sum(g["hints"]) for g in badges["folded"].values())
+    assert badges["rows"]["muted"] == []
+    assert outside_folds + groups == badges["button"][0]["count"] == 6
+
+
+def test_a_group_sums_the_unsaved_changes_of_its_dashboards(badges):
+    assert badges["folded"]["apart"]["pending"] == [
+        [4, "4 changes not saved as a version yet"],
+    ]
+
+
+def test_the_sums_stay_on_an_unfolded_group_and_deleted_has_none(badges):
+    assert badges["unfolded"] == badges["folded"]
+    assert badges["folded"]["dead"] == {"hints": [], "said": [], "pending": []}
+    assert badges["rows"]["gone"] == []
+    assert badges["stale"] == []
+
+
+def test_without_anything_to_count_there_is_no_badge(badges):
+    assert "hintmark" not in badges["clean"]
+    assert 'class="pending"' not in badges["clean"]
+
+
 # -- the dashboard check ----------------------------------------------------
 
 _CHECKUP_MARKUP = """
@@ -10156,8 +10283,8 @@ def test_all_ignored_is_not_an_empty_page_and_not_all_clear(checkup_markup):
 def test_the_line_above_the_history_only_stands_where_there_is_something(checkup_markup):
     # Not in the check, without a hint, and ignored.
     assert checkup_markup["noLine"] == ["", "", ""]
-    assert "<summary>1 hint for this dashboard</summary>" in checkup_markup["oneHint"]
-    assert "<summary>2 hints for this dashboard</summary>" in checkup_markup["twoHints"]
+    assert "</span>1 hint for this dashboard</summary>" in checkup_markup["oneHint"]
+    assert "</span>2 hints for this dashboard</summary>" in checkup_markup["twoHints"]
 
 
 def _is_open(line):
@@ -11248,7 +11375,7 @@ const page = () => {
     return tag ? { key: /data-key="([^"]*)"/.exec(tag[1])[1], open: tag[1].includes("open") } : null;
   };
   p.dialog = () => Boolean(el.shadowRoot.querySelector("dialog[open]"));
-  p.count = () => /class="hintmark" aria-hidden="true">([0-9]+)/.exec(
+  p.count = () => /<\\/svg>([0-9]+)<\\/span>/.exec(
     el._renderSide())?.[1] ?? null;
   el._render();
   return p;

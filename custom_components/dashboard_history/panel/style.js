@@ -384,8 +384,8 @@ export const STYLE = `
   }
   .dash {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    align-items: center;
+    gap: 8px;
     width: 100%;
     padding: 12px 16px;
     border: 0;
@@ -413,7 +413,15 @@ export const STYLE = `
      rule and with the same specificity on purpose - the later one wins,
      so a selected, unversioned dashboard does not go blue. */
   .dash.untidy { box-shadow: inset 3px 0 0 var(--accent-color, #ff9800); }
-  .dash .pending {
+  .dash .what {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dash .pending, .fold .pending {
     display: inline-block;
     margin-left: 6px;
     padding: 0 6px;
@@ -444,8 +452,8 @@ export const STYLE = `
     text-transform: uppercase;
     cursor: pointer;
   }
-  /* The dashboard check. The mark in the list is outlined, not filled:
-     the filled orange number beside it counts unsaved changes. */
+  /* The dashboard check. Its hints are an icon and a number, never a
+     filled pill: that is the count of unsaved changes. */
   .checkbtn {
     display: flex;
     align-items: center;
@@ -462,16 +470,31 @@ export const STYLE = `
   }
   .checkbtn:hover,
   .checkbtn[aria-current="true"] { background: var(--secondary-background-color, #fafafa); }
+  /* The accent alone is too pale on white (2.2:1), so it is mixed with
+     the text colour, which darkens it on light and lightens it on dark. */
   .hintmark {
-    display: inline-block;
-    margin-left: 6px;
-    padding: 0 6px;
-    border: 1px solid var(--accent-color, #ff9800);
-    border-radius: 8px;
-    color: var(--primary-text-color, #212121);
-    font-size: 11px;
-    vertical-align: 1px;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    color: color-mix(in srgb, var(--accent-color, #ff9800) 55%, var(--primary-text-color, #212121));
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: normal;
+    white-space: nowrap;
   }
+  .hintmark > [aria-hidden] { display: inline-flex; align-items: center; gap: 4px; }
+  /* At the right edge, in one column. The summary stays a list item, or
+     it would lose its fold marker. */
+  .dash .hintmark, .checkbtn .hintmark { margin-left: auto; }
+  details.fold > summary { position: relative; }
+  details.fold > summary:has(.hintmark) { padding-right: 64px; }
+  details.fold > summary .hintmark {
+    position: absolute;
+    top: 50%;
+    right: 16px;
+    transform: translateY(-50%);
+  }
+  .hintline > summary .hintmark { margin-right: 6px; vertical-align: -4px; }
   .hintline {
     margin-bottom: 12px;
     border: 1px solid var(--accent-color, #ff9800);
