@@ -9965,10 +9965,23 @@ console.log(JSON.stringify({
   partly: check.renderCheckup({ ...nothing, failed: ["Kitchen"] }),
   unchecked: check.renderCheckup({ ...nothing, checked: false }),
   onlyHidden: check.renderCheckup({ ...data, dashboards: [data.dashboards[1]], unrecorded: [] }),
-  hiddenWithoutHints: check.renderCheckup({
+  ignoredShown: check.renderCheckup(data, { showIgnored: true }),
+  onlyHiddenShown: check.renderCheckup(
+    { ...data, dashboards: [data.dashboards[1]], unrecorded: [] }, { showIgnored: true }),
+  threeIgnored: check.renderCheckup({
     ...nothing,
-    dashboards: [{ key: "fixed-elsewhere", title: "Fixed", hidden: true, hints: [] }],
+    dashboards: [
+      data.dashboards[1],
+      { key: "fixed-elsewhere", title: "Fixed", hidden: true, hints: [] },
+    ],
     unrecorded: [{ key: "y", title: "Yaml", reason: "yaml", hidden: true }],
+  }, { showIgnored: true }),
+  // Its hints were ignored, then its configuration was deleted and that
+  // note ignored too: two entries, one dashboard.
+  twiceIgnored: check.renderCheckup({
+    ...nothing,
+    dashboards: [{ key: "y", title: "Yaml", hidden: true, hints: [] }],
+    unrecorded: [{ key: "y", title: "Yaml", reason: "never_saved", hidden: true }],
   }),
   noLine: check.renderHintLine(0),
   oneHint: check.renderHintLine(1),
@@ -9994,13 +10007,12 @@ def test_the_check_counts_only_what_is_not_hidden(checkup_markup):
     assert checkup_markup["beforeLoading"] == 0
 
 
-def test_the_overview_offers_a_fix_a_link_and_a_way_to_hide(checkup_markup):
+def test_the_overview_offers_a_fix_a_link_and_a_way_to_ignore(checkup_markup):
     html = checkup_markup["overview"]
     assert 'data-fix="a" data-view="0"' in html
     assert 'href="/a/0?edit=1"' in html
     assert 'data-hide="a" data-what="hints"' in html
     assert 'data-hide="_default" data-what="unrecorded"' in html
-    assert 'data-show="b" data-what="hints"' in html
     assert "Fix all (2)" in html
 
 
@@ -10071,9 +10083,72 @@ def test_all_clear_is_not_said_over_hidden_hints(checkup_markup):
     assert "Nothing to fix" not in checkup_markup["onlyHidden"]
 
 
-def test_a_hidden_dashboard_without_hints_can_still_be_shown_again(checkup_markup):
-    assert 'data-show="fixed-elsewhere"' in checkup_markup["hiddenWithoutHints"]
-    assert 'data-show="y" data-what="unrecorded"' in checkup_markup["hiddenWithoutHints"]
+def _words(html):
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def test_what_is_ignored_is_announced_at_the_top_and_put_away(checkup_markup):
+    html = checkup_markup["overview"]
+    _in_order(_words(html), "Dashboard check", "1 dashboard ignored", "Show",
+              "Fix all (2)", "Alpha")
+    assert 'data-ignored="1"' in html
+    assert 'aria-label="Show ignored dashboards"' in html
+    assert "Beta" not in html
+    assert "data-show" not in html
+
+
+def test_without_anything_ignored_there_is_no_notice(checkup_markup):
+    for name in ("clean", "shared"):
+        assert "data-ignored" not in checkup_markup[name]
+        assert " ignored" not in checkup_markup[name]
+
+
+def test_shown_ignored_dashboards_keep_their_hints_but_offer_no_fix(checkup_markup):
+    html = checkup_markup["ignoredShown"]
+    _in_order(_words(html), "1 dashboard ignored", "Hide", "Fix all (2)",
+              "Alpha", "Overview")
+    below = html[html.index(">Ignored</h2>"):]
+    _in_order(
+        _words(below),
+        "Ignored for all admins, and quiet about new hints until you unignore them.",
+        "Beta", "Unignore", "has no URL path.", "Open in editor",
+    )
+    assert "Alpha" not in below
+    assert 'aria-label="Hide ignored dashboards"' in html
+    assert 'data-show="b" data-what="hints"' in html
+    assert 'aria-label="Unignore Beta"' in html
+    assert 'data-fix="b"' not in html
+    assert html.count('data-fix="a"') == 2
+    assert 'class="card entry-check ignored"' in html
+
+
+def test_dashboards_of_both_lists_are_counted_and_shown(checkup_markup):
+    html = checkup_markup["threeIgnored"]
+    assert "3 dashboards ignored" in html
+    assert 'data-show="fixed-elsewhere" data-what="hints"' in html
+    assert 'data-show="y" data-what="unrecorded"' in html
+    # A dashboard without a hint says so; one not recorded says why.
+    _in_order(_words(html), "Fixed", "No hints right now.", "Yaml",
+              "It is kept in a YAML file.")
+    assert _words(html).count("No hints right now.") == 1
+    assert "1 dashboard ignored" in checkup_markup["twiceIgnored"]
+
+
+def test_a_card_never_says_hide_or_show_again(checkup_markup):
+    for name in ("overview", "ignoredShown", "threeIgnored"):
+        buttons = re.findall(
+            r"<button[^>]*data-(?:hide|show)=[^>]*>([^<]*)</button>",
+            checkup_markup[name],
+        )
+        assert buttons
+        assert set(buttons) <= {"Ignore", "Unignore"}
+        assert "Show again" not in checkup_markup[name]
+
+
+def test_all_ignored_is_not_an_empty_page_and_not_all_clear(checkup_markup):
+    for name in ("onlyHidden", "onlyHiddenShown"):
+        assert "1 dashboard ignored" in checkup_markup[name]
+        assert "Nothing to fix" not in checkup_markup[name]
 
 
 def test_the_line_above_the_history_only_stands_where_there_is_something(checkup_markup):
@@ -10220,9 +10295,31 @@ const bare = {
   html: narrow.shadowRoot.innerHTML,
 };
 
+// 10. The ignored dashboards stay shown from one render to the next.
+const shown = new Panel();
+const buttons = [];
+shown.shadowRoot = node();
+shown.shadowRoot.querySelectorAll = (selector) => {
+  if (selector !== "[data-ignored]") return [];
+  const button = { closest: () => null, addEventListener: (_, run) => buttons.push(run) };
+  return [button];
+};
+shown._loadSidebar = async () => {};
+shown._dashboards = [];
+shown._view = "checkup";
+shown._checkup = hints("a", 1);
+shown._checkup.dashboards[0].hidden = true;
+const press = () => buttons.at(-1)({});
+const states = [];
+const look = () => states.push(shown.shadowRoot.innerHTML.includes('data-show="a"'));
+shown._render(); look();
+press(); look();
+shown._render(); look();
+press(); look();
+
 console.log(JSON.stringify({
   afterFailure, opened, openFailed, emptySide, lateAnswer, sameRow,
-  marked, simple, advanced, overview, hidden, afterRace, bare,
+  marked, simple, advanced, overview, hidden, afterRace, bare, states,
 }));
 """
 
@@ -10236,6 +10333,10 @@ def test_a_failed_check_does_not_cost_the_dashboard_list(checkup_behaviour):
     assert checkup_behaviour["afterFailure"] == {
         "dashboards": 1, "error": None, "checkup": None,
     }
+
+
+def test_showing_the_ignored_dashboards_outlasts_a_render(checkup_behaviour):
+    assert checkup_behaviour["states"] == [False, True, True, False]
 
 
 def test_opening_the_overview_always_asks_again(checkup_behaviour):

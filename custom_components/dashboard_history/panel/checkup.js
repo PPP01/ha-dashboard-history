@@ -10,7 +10,7 @@ const { escape, renderDiff } = await import(`./render.js${PARTS}`);
 
 const hintWord = (count) => (count === 1 ? "hint" : "hints");
 
-/** The hints nobody has hidden: all of them, or those of one dashboard. */
+/** The hints nobody has ignored: all of them, or those of one dashboard. */
 export const hintCount = (data, key = null) =>
   (data?.dashboards ?? [])
     .filter((d) => !d.hidden && (key === null || d.key === key))
@@ -72,16 +72,19 @@ const REASONS = {
 const solutionLine = (text) => `<p><strong>Solution:</strong> ${text}</p>`;
 
 // Every button names its dashboard for a screen reader: a page of them
-// would otherwise read as "Hide, Hide, Hide".
-const toggle = (entry, what, hidden) =>
-  `<button class="act ghost" data-${hidden ? "hide" : "show"}="${escape(entry.key)}" data-what="${what}"
-           aria-label="${hidden ? "Hide" : "Show again:"} ${escape(entry.title)}">${hidden ? "Hide" : "Show again"}</button>`;
+// would otherwise read as "Ignore, Ignore, Ignore". `hide` and `show` are
+// the server's names for the two directions.
+const toggle = (entry, what) => {
+  const [action, word] = entry.hidden ? ["show", "Unignore"] : ["hide", "Ignore"];
+  return `<button class="act ghost" data-${action}="${escape(entry.key)}" data-what="${what}"
+           aria-label="${word} ${escape(entry.title)}">${word}</button>`;
+};
 
 // `view` counts from 0, people count from 1.
 const viewName = ({ title, view }) =>
   title ? `"${title}" (view ${view + 1})` : `View ${view + 1}`;
 
-const renderHint = (dashboard, hint) => {
+const renderHint = (dashboard, hint, fix) => {
   const name = viewName(hint);
   const said = SENTENCES[hint.rule]?.(name, hint.path);
   const where = escape(`view ${hint.view + 1} of ${dashboard.title}`);
@@ -90,17 +93,22 @@ const renderHint = (dashboard, hint) => {
       ${said ? `<p>${said.meaning}</p>` : ""}
       ${solutionLine(`${said ? `${said.solution} ` : ""}Suggestion: <code>${escape(hint.suggestion)}</code>`)}
       <div class="acts">
-        <button class="act" data-fix="${escape(dashboard.key)}" data-view="${escape(hint.view)}"
-                aria-label="Set URL path… ${where}">Set URL path…</button>
+        ${fix
+      ? `<button class="act" data-fix="${escape(dashboard.key)}" data-view="${escape(hint.view)}"
+                aria-label="Set URL path… ${where}">Set URL path…</button>`
+      : ""}
         <a href="${escape(hint.edit_url)}"
            aria-label="Open in editor: ${where}">Open in editor</a>
       </div>
     </li>`;
 };
 
-/** The hints of one dashboard, and once below them the way in the editor. */
-export const renderHints = (dashboard) =>
-  `<ul class="hintlist">${dashboard.hints.map((h) => renderHint(dashboard, h)).join("")}</ul>
+/**
+ * The hints of one dashboard, and once below them the way in the editor.
+ * `fix` is false where nothing is offered to be written.
+ */
+export const renderHints = (dashboard, { fix = true } = {}) =>
+  `<ul class="hintlist">${dashboard.hints.map((h) => renderHint(dashboard, h, fix)).join("")}</ul>
    <p class="muted">In the editor, click the pencil next to the view's name and fill in <strong>URL</strong>.</p>`;
 
 const renderReason = (reason) => {
@@ -112,13 +120,36 @@ const renderReason = (reason) => {
 };
 
 const entryCard = (entry, what, body) =>
-  `<div class="card entry-check">
+  `<div class="card entry-check${entry.hidden ? " ignored" : ""}">
      <div class="checkhead">
        <h3>${escape(entry.title)}</h3>
-       ${toggle(entry, what, true)}
+       ${toggle(entry, what)}
      </div>
      ${body}
    </div>`;
+
+// One card for an entry of either list. An ignored one offers no fix, and
+// may be left without a single hint.
+const hintedCard = (dashboard) =>
+  entryCard(dashboard, "hints", dashboard.hints.length
+    ? renderHints(dashboard, { fix: !dashboard.hidden })
+    : `<p class="muted">No hints right now.</p>`);
+
+const reasonCard = (entry) =>
+  entryCard(entry, "unrecorded", renderReason(entry.reason));
+
+/** How many dashboards are ignored, and the button that shows or hides them. */
+const ignoredNotice = (entries, shown) => {
+  // By key: one dashboard can stand in both lists.
+  const count = new Set(entries.map((entry) => entry.key)).size;
+  if (!count) return "";
+  const word = shown ? "Hide" : "Show";
+  return `<div class="ignorednote">
+       <span>${count} ${count === 1 ? "dashboard" : "dashboards"} ignored</span>
+       <button class="act ghost" data-ignored="1"
+               aria-label="${word} ignored dashboards">${word}</button>
+     </div>`;
+};
 
 const CHECKING = "Checking the dashboards…";
 const UNCHECKED = "The dashboards could not be checked right now.";
@@ -129,10 +160,9 @@ const line = (text) => (text ? `<p class="empty muted">${text}</p>` : "");
  * `latest` says how the newest question went: "answered", "pending" or
  * "failed". Only an answered one may say that all is well.
  *
- * `hiddenOpen` because a render replaces the fold, which would otherwise
- * shut under the hand that just pressed "Show again" in it.
+ * `showIgnored` is kept by the panel: a render draws the page anew.
  */
-export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => {
+export const renderCheckup = (data, { showIgnored = false, latest = "answered" } = {}) => {
   const head = (action = "") =>
     `<div class="checkhead"><h2>Dashboard check</h2>${action}</div>
      <p class="muted">These settings decide whether single changes can be undone later. Your dashboards work either way.</p>`;
@@ -163,26 +193,22 @@ export const renderCheckup = (data, hiddenOpen = false, latest = "answered") => 
         : allClear ? "Nothing to fix. Every recorded view has a URL path of its own." : "");
   const hinted = data.dashboards
     .filter((d) => !d.hidden && d.hints.length)
-    .map((d) => entryCard(d, "hints", renderHints(d)))
+    .map(hintedCard)
     .join("");
   const unrecorded = data.unrecorded
     .filter((u) => !u.hidden)
-    .map((u) => entryCard(u, "unrecorded", renderReason(u.reason)))
+    .map(reasonCard)
     .join("");
-  const hidden = [
-    ...data.dashboards.filter((d) => d.hidden).map((d) => [d, "hints"]),
-    ...data.unrecorded.filter((u) => u.hidden).map((u) => [u, "unrecorded"]),
-  ];
-  const fold = hidden.length
-    ? `<details class="hiddenchecks" data-key="checkup-hidden"${hiddenOpen ? " open" : ""}>
-         <summary>Hidden (${hidden.length})</summary>
-         ${hidden
-      .map(([entry, what]) =>
-        `<div class="checkhead"><span>${escape(entry.title)}${what === "unrecorded" ? ' <span class="muted">(not recorded)</span>' : ""}</span>${toggle(entry, what, false)}</div>`)
-      .join("")}
-       </details>`
+  const ignoredHinted = data.dashboards.filter((d) => d.hidden);
+  const ignoredUnrecorded = data.unrecorded.filter((u) => u.hidden);
+  const notice = ignoredNotice([...ignoredHinted, ...ignoredUnrecorded], showIgnored);
+  const ignored = notice && showIgnored
+    ? `<h2 class="ignoredhead">Ignored</h2>
+       <p class="muted">Ignored for all admins, and quiet about new hints until you unignore them.</p>
+       ${ignoredHinted.map(hintedCard).join("")}${ignoredUnrecorded.map(reasonCard).join("")}`
     : "";
-  return head(fixAll) + status + failed + hinted + unrecorded + fold;
+  const actions = notice || fixAll ? `<div class="acts">${notice}${fixAll}</div>` : "";
+  return head(actions) + status + failed + hinted + unrecorded + ignored;
 };
 
 /**

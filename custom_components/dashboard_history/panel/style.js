@@ -532,8 +532,20 @@ export const STYLE = `
   .fixerror { margin: 0; color: var(--error-color, #db4437); overflow-wrap: anywhere; }
   .fixerror:not(:empty) { margin-top: 10px; }
   dialog.fix > .fixerror { padding: 0 16px; }
-  .hiddenchecks > summary { padding: 8px 0; cursor: pointer; }
-  .hiddenchecks .checkhead { padding: 4px 0; }
+  /* The notice about ignored dashboards, beside "Fix all" at the top. */
+  .checkhead > .acts { margin-top: 0; }
+  .ignorednote {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 4px 4px 12px;
+    border: 1px solid var(--primary-color, #03a9f4);
+    border-radius: 8px;
+  }
+  .ignoredhead { margin: 24px 0 0; font-size: 16px; }
+  /* Toned down by the colour of its text; the buttons stay at full strength. */
+  .entry-check.ignored { color: var(--secondary-text-color, #727272); }
   .card {
     margin-bottom: 12px;
     border-radius: 8px;

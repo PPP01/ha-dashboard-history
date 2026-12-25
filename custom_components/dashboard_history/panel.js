@@ -249,6 +249,8 @@ class DashboardHistoryPanel extends HTMLElement {
     // main column shows: a dashboard's "history" or the "checkup".
     this._checkup = null;
     this._view = "history";
+    // Whether the check shows the ignored dashboards too.
+    this._showIgnored = false;
     // Which question `_checkup` answers, and the last one that failed,
     // both as `checkup` tickets - see `_askCheckup`.
     this._checkupHeld = 0;
@@ -1478,7 +1480,7 @@ class DashboardHistoryPanel extends HTMLElement {
     await this._guardCheckup();
   }
 
-  /** Hide or show one entry; the server answers with the check anew. */
+  /** Ignore or unignore one entry; the server answers with the check anew. */
   async _hideHints(key, what, hidden) {
     await this._guardCheckup("hide_hints", { dashboard: key, what, hidden });
   }
@@ -4168,11 +4170,10 @@ class DashboardHistoryPanel extends HTMLElement {
     // here belongs to a dashboard already chosen and is drawn whether
     // the list has answered or not.
     if (this._view === "checkup")
-      return renderCheckup(
-        this._checkup,
-        this._verOpen.has("checkup-hidden"),
-        this._latestCheckup(),
-      );
+      return renderCheckup(this._checkup, {
+        showIgnored: this._showIgnored,
+        latest: this._latestCheckup(),
+      });
     if (!this._selected)
       return this._dashboards === null
         ? ""
@@ -4766,6 +4767,10 @@ class DashboardHistoryPanel extends HTMLElement {
       this._hideHints(element.dataset.hide, element.dataset.what, true));
     onClick("[data-show]", (element) =>
       this._hideHints(element.dataset.show, element.dataset.what, false));
+    onClick("[data-ignored]", () => {
+      this._showIgnored = !this._showIgnored;
+      this._render();
+    });
     onClick("[data-fix]", (element) =>
       this._fixView(element.dataset.fix, Number(element.dataset.view)));
     onClick("[data-fix-all]", () => this._openFix(null));
