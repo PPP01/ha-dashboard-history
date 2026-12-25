@@ -419,12 +419,17 @@ async def async_dashboards(hass: HomeAssistant, store: HistoryStore) -> dict:
     A deleted dashboard is listed too, and marked as such. That is not a
     courtesy: it is the one somebody opens this tool to find. Each entry
     reports how many changes it holds since the newest version
-    (`unversioned`), or 0 where its state is the same as a version's.
+    (`unversioned`), or 0 where its state is the same as a version's, and
+    when it was last recorded (`last_change`, Unix seconds, None where that
+    is not known). `never_changed` says that this one recording is the only
+    one, so its time is when recording began.
     """
-    # One call for the names and the counts: two would leave a gap for a
+    # One call for the names, counts and times: several would leave a gap for a
     # `forget` to run through (decision 24). Not part of `survey` alone,
     # which is cached by HEAD while a version does not move HEAD.
-    found, unversioned = await hass.async_add_executor_job(store.dashboard_listing)
+    found, unversioned, last_changes = await hass.async_add_executor_job(
+        store.dashboard_listing
+    )
     known = await async_known_keys(hass)
     meta = await async_get_all_meta(hass)
 
@@ -437,6 +442,7 @@ async def async_dashboards(hass: HomeAssistant, store: HistoryStore) -> dict:
             # dashboard): Home Assistant can say nothing about it, and
             # its own last recorded name beats the bare key.
             info = load_state(found.last_meta.get(key))
+        last = last_changes.get(key)
         dashboards.append(
             {
                 "key": key,
@@ -447,6 +453,8 @@ async def async_dashboards(hass: HomeAssistant, store: HistoryStore) -> dict:
                 # nothing left to put a version on, and the panel marks
                 # only live ones.
                 "unversioned": unversioned.get(key, 0) if exists else 0,
+                "last_change": last.time if last else None,
+                "never_changed": bool(last and last.first),
             }
         )
     return {"dashboards": dashboards}

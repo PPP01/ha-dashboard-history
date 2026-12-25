@@ -581,6 +581,16 @@ async def run(access: str) -> None:
             ),
             f"{[d.get('unversioned') for d in listed['dashboards']][:10]}",
         )
+        check(
+            "every listed dashboard says when it was last changed",
+            all(
+                isinstance(d.get("last_change"), int)
+                and 0 < d["last_change"] <= time.time() + 60
+                and isinstance(d.get("never_changed"), bool)
+                for d in listed["dashboards"]
+            ),
+            f"{[(d.get('last_change'), d.get('never_changed')) for d in listed['dashboards']][:5]}",
+        )
 
         target = TARGET
         history = await socket.call("dashboard_history/history", dashboard=target)
@@ -589,6 +599,14 @@ async def run(access: str) -> None:
             f"history of {target} is recorded",
             bool(history["changes"]),
             f"{len(history['changes'])} entries, newest: {first!r}",
+        )
+        entry = next((d for d in listed["dashboards"] if d["key"] == target), {})
+        check(
+            "and the list dates it by its newest entry",
+            bool(history["changes"])
+            and entry.get("last_change") == history["changes"][0]["timestamp"]
+            and entry.get("never_changed") is (len(history["changes"]) == 1),
+            f"{entry.get('last_change')} {entry.get('never_changed')}",
         )
 
         # The false alarm this project shipped once: a metadata-only commit

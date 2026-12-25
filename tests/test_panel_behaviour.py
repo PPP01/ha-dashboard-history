@@ -10600,6 +10600,129 @@ def test_hiding_never_paints_an_all_clear_before_its_answer(checkup_paints):
     _only_checking(checkup_paints["hiding"])
 
 
+# -- the check grouped like the dashboard list -------------------------------
+
+_CHECKUP_GROUPS = """
+const { when } = await import(new URL("./panel/render.js", %(url)s).href);
+""" + _PANEL_SHAPE + """
+const hint = (key) => ({
+  rule: "missing_path", view: 0, title: "Home", path: null, suggestion: "home",
+  edit_url: `/${key}/0?edit=1`,
+});
+const hinted = (key, title, more) => ({ key, title, hidden: false, hints: [hint(key)], ...more });
+const without = (key, title, reason, more) => ({ key, title, reason, hidden: false, ...more });
+const panels = {
+  "s-one": panel("s-one", "One"),
+  "s-two": panel("s-two", "Two"),
+  "s-yaml": panel("s-yaml", "Yaml"),
+  "x-old": panel("x-old", "Old", { show_in_sidebar: false }),
+  "x-never": panel("x-never", "Never", { show_in_sidebar: false }),
+  "x-quiet": panel("x-quiet", "Quiet", { show_in_sidebar: false }),
+  lovelace: panel("lovelace", "Overview"),
+};
+// As the server lists them, which is nobody's sidebar.
+const checked = () => ({ checked: true, failed: [], dashboards: [
+  hinted("x-old", "Old"), hinted("s-one", "One"), hinted("ghost", "Ghost"),
+  hinted("s-two", "Two"), hinted("x-quiet", "Quiet", { hidden: true }),
+], unrecorded: [
+  without("x-never", "Never", "never_saved"), without("s-yaml", "Yaml", "yaml"),
+  without("bad/<b>", "Bad", "unsafe_key"),
+] });
+const recorded = (key, last_change, never_changed) =>
+  ({ key, title: key, exists: true, last_change, never_changed });
+const page = (data, hass) => {
+  const el = new Panel();
+  el._render = () => {};
+  el._view = "checkup";
+  el._checkup = data;
+  el._showIgnored = true;
+  el._hass = hass;
+  el._sidebar = { panelOrder: ["s-two", "s-one"], hiddenPanels: [] };
+  el._dashboards = [
+    recorded("s-two", 1700000000, false), recorded("s-one", 1600000000, true),
+    recorded("x-old", null, false), recorded("x-quiet", 1500000000, false),
+  ];
+  return el._renderMain();
+};
+const hass = { panels, locale: { language: "en" } };
+const data = checked();
+const inside = { ...checked(), unrecorded: [], dashboards: [hinted("s-one", "One")] };
+const outside = { ...checked(), unrecorded: [], dashboards: [hinted("x-old", "Old")] };
+const home = { ...checked(), unrecorded: [], dashboards: [hinted("_default", "Overview")] };
+console.log(JSON.stringify({
+  grouped: page(data, hass), unknown: page(checked(), {}),
+  inside: page(inside, hass), outside: page(outside, hass), home: page(home, hass),
+  changed: when(1700000000), began: when(1600000000), quiet: when(1500000000),
+}));
+"""
+
+
+@pytest.fixture(scope="session")
+def checkup_groups(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "checkup_groups", _CHECKUP_GROUPS)
+
+
+def _card_titles(html):
+    return re.findall(r"<h3>([^<]*)</h3>", html)
+
+
+def _card(html, title):
+    return html[html.index(f"<h3>{title}</h3>"):].split('<div class="card', 1)[0]
+
+
+def test_the_check_follows_the_sidebar_and_sets_the_rest_apart(checkup_groups):
+    html = checkup_groups["grouped"]
+    inside, rest = html.split(">Not in the sidebar</h2>")
+    apart, ignored = rest.split(">Ignored</h2>")
+    # The user's own arrangement; hints first, then what is not recorded.
+    assert _card_titles(inside) == ["Two", "One", "Yaml"]
+    # "Ghost" and "Bad" have no panel at all and are listed all the same.
+    assert _card_titles(apart) == ["Ghost", "Old", "Bad", "Never"]
+    assert _card_titles(ignored) == ["Quiet"]
+    assert (
+        "These dashboards still exist, but your sidebar does not show them." in apart
+    )
+
+
+def test_without_a_sidebar_to_go_by_the_check_is_one_list(checkup_groups):
+    html = checkup_groups["unknown"]
+    assert "Not in the sidebar" not in html
+    assert _card_titles(html) == [
+        "Old", "One", "Ghost", "Two", "Never", "Yaml", "Bad", "Quiet",
+    ]
+
+
+def test_an_empty_group_has_no_heading(checkup_groups):
+    assert "Not in the sidebar" not in checkup_groups["inside"]
+    assert "Not in the sidebar" in checkup_groups["outside"]
+
+
+def test_a_card_shows_its_key_and_its_last_change(checkup_groups):
+    html = checkup_groups["grouped"]
+    _in_order(_card(html, "Two"), "Two", "s-two",
+              f"Last changed {checkup_groups['changed']}")
+    _in_order(_card(html, "One"), "One", "s-one",
+              f"No change since recording began on {checkup_groups['began']}")
+    # An ignored card is as recognisable as any other.
+    _in_order(_card(html, "Quiet"), "x-quiet",
+              f"Last changed {checkup_groups['quiet']}")
+    # No date from the server, and a dashboard the list does not know.
+    for title in ("Old", "Ghost", "Yaml"):
+        assert "Last changed" not in _card(html, title)
+        assert "No change since" not in _card(html, title)
+
+
+def test_a_card_links_to_its_dashboard_without_the_editor(checkup_groups):
+    html = checkup_groups["grouped"]
+    for title, key in (("Two", "s-two"), ("Yaml", "s-yaml"), ("Quiet", "x-quiet")):
+        assert f'<a href="/{key}"' in _card(html, title)
+        assert ">Open dashboard</a>" in _card(html, title)
+    assert "Open dashboard" not in _card(html, "Bad")
+    assert "bad/&lt;b&gt;" in _card(html, "Bad")
+    # Home Assistant knows the default dashboard under another address.
+    assert '<a href="/lovelace"' in _card(checkup_groups["home"], "Overview")
+
+
 # -- the dialog that fixes view paths ---------------------------------------
 
 _FIX_MARKUP = """
@@ -11051,8 +11174,35 @@ const afterCancel = {
   calls: inFlight.calls.length,
 };
 
+// 15. The sidebar puts Beta first and does not show Alpha at all, so the
+// positions in the dialog are not the ones the server answered with.
+const sorted = panel();
+const shownIn = (url_path, title, show_in_sidebar) =>
+  ({ url_path, title, show_in_sidebar, default_visible: true });
+sorted.el._hass = {
+  panels: { a: shownIn("a", "Alpha", false), b: shownIn("b", "Beta", true) },
+  locale: { language: "en" },
+};
+sorted.el._openFix(null);
+sorted.calls[0].resolve(preview(all(), 1));
+await settle();
+const reorderedMarkup = sorted.body.innerHTML;
+sorted.type(0, 1, "for-beta");
+sorted.type(1, 2, "for-alpha");
+await fire(400);
+// The server may answer in its own order again.
+const inServerOrder = [...sorted.calls[1].fixes].reverse();
+sorted.calls[1].resolve(preview(inServerOrder, 2));
+await settle();
+const reorderedResults = [sorted.result(0), sorted.result(1)];
+sorted.dialog.close("apply");
+await settle();
+const reordered = {
+  markup: reorderedMarkup, results: reorderedResults, fixes: sorted.calls[2].fixes,
+};
+
 console.log(JSON.stringify({
-  one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
+  reordered, one, askedForAll, markup, typed, oneTimer, asked, answered, confirmed,
   duringEdit, lateAnswer, afterLate, thrown, refused, recovered,
   oneError, allErrors, onlyGood, cleared, askedWithout, without, nothing,
   confirmedWithout, early, cancelled, left, afterEscape, waited, partialError,
@@ -11218,3 +11368,28 @@ def test_nothing_left_to_fix_opens_no_dialog(fix_dialog):
 def test_a_preview_that_arrives_after_cancel_is_dropped(fix_dialog):
     # Two calls: the first preview, and the one that came too late.
     assert fix_dialog["afterCancel"] == {"painted": False, "calls": 2}
+
+
+def test_a_typed_path_reaches_the_right_dashboard_after_reordering(fix_dialog):
+    reordered = fix_dialog["reordered"]
+    by_key = {fix["dashboard"]: fix for fix in reordered["fixes"]}
+    assert by_key == {
+        "a": {"dashboard": "a", "stamp": "a-2", "views": [
+            {"view": 0, "path": "home"}, {"view": 2, "path": "for-alpha"},
+        ]},
+        "b": {"dashboard": "b", "stamp": "b-2", "views": [
+            {"view": 1, "path": "for-beta"},
+        ]},
+    }
+    # And each preview stands under the dashboard it is about.
+    assert "b 2" in reordered["results"][0]
+    assert "a 2" in reordered["results"][1]
+
+
+def test_the_fix_dialog_follows_the_sidebar_and_marks_the_rest(fix_dialog):
+    headings = re.findall(r"<h3>(.*?)</h3>", fix_dialog["reordered"]["markup"])
+    assert [_words(heading) for heading in headings] == [
+        "Beta", "Alpha not in the sidebar",
+    ]
+    # Without a sidebar to go by, the server's order and no mark.
+    assert re.findall(r"<h3>(.*?)</h3>", fix_dialog["markup"]) == ["Alpha", "Beta"]

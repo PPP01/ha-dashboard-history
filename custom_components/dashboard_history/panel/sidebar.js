@@ -24,7 +24,8 @@
 const DEFAULT_KEY = "_default";
 const DEFAULT_PATH = "lovelace";
 
-const pathFor = (key) => (key === DEFAULT_KEY ? DEFAULT_PATH : key);
+/** The url_path Home Assistant serves a dashboard under. */
+export const pathFor = (key) => (key === DEFAULT_KEY ? DEFAULT_PATH : key);
 
 /**
  * Compare two titles the way the sidebar does.

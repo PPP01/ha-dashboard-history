@@ -1539,6 +1539,13 @@ class DashboardHistoryPanel extends HTMLElement {
       await this._loadCheckup();
       return;
     }
+    // Before anything is drawn: from here on the dialog goes by position.
+    const split = this._grouped(first.dashboards);
+    if (split)
+      first.dashboards = [
+        ...split.sidebar,
+        ...split.apart.map((d) => ({ ...d, apart: true })),
+      ];
     const dialog = this.shadowRoot.querySelector("dialog.fix");
     const preview = this._runFixDialog(dialog, first);
     dialog.returnValue = "";
@@ -3756,15 +3763,22 @@ class DashboardHistoryPanel extends HTMLElement {
   _orderedDashboards() {
     const live = (this._dashboards ?? []).filter((d) => d.exists);
     const dead = (this._dashboards ?? []).filter((d) => !d.exists);
-    const view = this._sidebarView();
-    const { sidebar, apart } = view
-      ? splitBySidebar(live, view)
-      : { sidebar: live, apart: [] };
+    const { sidebar, apart } =
+      this._grouped(live) ?? { sidebar: live, apart: [] };
     // Flattened here and nowhere else. A caller wanting the first row
     // would otherwise have to name the three groups in the order the
     // renderer happens to draw them, which is the coupling that opened
     // the panel on the wrong dashboard in the first place.
     return { sidebar, apart, dead, listed: [...sidebar, ...apart, ...dead] };
+  }
+
+  /**
+   * Entries with a `key` and a `title`, split the way this user's sidebar
+   * shows them, or null when the browser cannot tell. None is dropped.
+   */
+  _grouped(entries) {
+    const view = this._sidebarView();
+    return view ? splitBySidebar(entries, view) : null;
   }
 
   /**
@@ -4173,6 +4187,8 @@ class DashboardHistoryPanel extends HTMLElement {
       return renderCheckup(this._checkup, {
         showIgnored: this._showIgnored,
         latest: this._latestCheckup(),
+        group: (entries) => this._grouped(entries),
+        recorded: this._dashboards ?? [],
       });
     if (!this._selected)
       return this._dashboards === null

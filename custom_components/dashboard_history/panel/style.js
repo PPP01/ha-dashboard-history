@@ -496,6 +496,8 @@ export const STYLE = `
   .checkhead h3 { margin: 0; font-size: 15px; min-width: 0; }
   .entry-check { padding: 12px 16px; }
   .entry-check p { margin: 4px 0; }
+  .who { min-width: 0; }
+  .who .key { font-size: 12px; color: var(--secondary-text-color, #727272); }
   .hintlist { margin: 0; padding: 0; list-style: none; }
   .hintlist li {
     margin-top: 12px;
@@ -506,6 +508,17 @@ export const STYLE = `
   .acts a { color: var(--primary-color, #03a9f4); }
   .fixdash { margin-bottom: 20px; overflow-wrap: anywhere; }
   .fixdash h3 { margin: 0; font-size: 15px; }
+  .outside {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid var(--divider-color, #e0e0e0);
+    border-radius: 8px;
+    color: var(--secondary-text-color, #727272);
+    font-size: 11px;
+    font-weight: normal;
+    vertical-align: 1px;
+  }
   .fixrow {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -543,7 +556,7 @@ export const STYLE = `
     border: 1px solid var(--primary-color, #03a9f4);
     border-radius: 8px;
   }
-  .ignoredhead { margin: 24px 0 0; font-size: 16px; }
+  .grouphead { margin: 24px 0 0; font-size: 16px; }
   /* Toned down by the colour of its text; the buttons stay at full strength. */
   .entry-check.ignored { color: var(--secondary-text-color, #727272); }
   .card {

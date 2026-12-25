@@ -17,6 +17,7 @@ from store import (
     ForgetRaceError,
     GenerationReadError,
     HistoryStore,
+    LastChange,
     RevisionIndex,
     StaleCursorError,
     Version,
@@ -4491,3 +4492,63 @@ def test_a_fresh_history_gets_its_index_from_the_survey_after_its_first_write(st
     assert store.first_index_build() is None
     store.survey()
     assert store.first_index_build() is not None
+
+
+# -- when each dashboard was last changed, for the panel's list --------------
+
+
+def test_the_listing_says_when_a_dashboard_was_last_changed(store, monkeypatch):
+    older = store.write_snapshot("home", "a: 1\n", "first")
+    newest = store.write_snapshot("home", "a: 2\n", "second")
+    only = store.write_snapshot("other", "b: 1\n", "first")
+    # Commits made within one second share their time, so it is told apart here.
+    times = {older: 100, newest: 200, only: 300}
+    monkeypatch.setattr(
+        store, "_commit_times_at", lambda repo, revs: {r: times[r] for r in revs}
+    )
+    _, _, last = store.dashboard_listing()
+    assert last == {
+        "home": LastChange(200, first=False),
+        "other": LastChange(300, first=True),
+    }
+
+
+def test_the_time_of_the_last_change_is_the_commits_own(store):
+    store.write_snapshot("home", "a: 1\n", "first")
+    _, _, last = store.dashboard_listing()
+    assert last["home"].time == store.list_changes("home")[0].timestamp
+
+
+def test_nothing_recorded_has_no_last_change(store, tmp_path):
+    assert store.dashboard_listing()[2] == {}
+    assert HistoryStore(tmp_path / "nothing").dashboard_listing()[2] == {}
+
+
+def test_an_unfinished_forget_leaves_the_names_without_a_last_change(store):
+    store.write_snapshot("home", "a: 1\n", "first")
+    store._checkpoint_path().write_text("{}")
+    survey, _, last = store.dashboard_listing()
+    assert survey.names == ["home"]
+    assert last == {}
+
+
+def test_a_last_change_costs_one_commit_per_dashboard(store, monkeypatch):
+    newest = set()
+    for key in ("home", "other"):
+        for number in range(4):
+            revision = store.write_snapshot(key, f"a: {number}\n", "change")
+        newest.add(revision)
+    store.dashboard_listing()  # builds the index
+    read = set()
+    original = Repo.__getitem__
+
+    def spying(self, name):
+        found = original(self, name)
+        if found.type_name == b"commit":
+            read.add(_as_text(found.id))
+        return found
+
+    monkeypatch.setattr(Repo, "__getitem__", spying)
+    store.dashboard_listing()
+    # HEAD, which every read resolves, is one of the two.
+    assert read == newest

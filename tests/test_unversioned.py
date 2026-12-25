@@ -18,7 +18,7 @@ def counts(store):
 
 
 def test_a_store_without_a_repository_answers_nothing(tmp_path):
-    survey, found = HistoryStore(tmp_path / "nothing").dashboard_listing()
+    survey, found, _ = HistoryStore(tmp_path / "nothing").dashboard_listing()
     assert survey.names == [] and survey.live == set()
     assert found == {}
 
@@ -26,7 +26,7 @@ def test_a_store_without_a_repository_answers_nothing(tmp_path):
 def test_a_repository_without_a_commit_answers_nothing(store):
     # `ensure()` made the repository, nothing has been recorded yet: no
     # HEAD, so no index to read. Not the same case as no repository.
-    survey, found = store.dashboard_listing()
+    survey, found, _ = store.dashboard_listing()
     assert survey.names == [] and found == {}
 
 
@@ -153,7 +153,7 @@ def test_the_listing_never_mixes_names_and_counts_of_two_generations(store):
     home = store.write_snapshot("home", "a: 1\n", "home")
     store.create_version("home/v1.0.0", "First", "", home)
     _forget_once_between_the_two_reads(store, "gone")
-    survey, found = store.dashboard_listing()
+    survey, found, _ = store.dashboard_listing()
     assert survey.names == ["home"]
     assert found == {"home": 0}
 
@@ -169,7 +169,7 @@ def test_an_unfinished_forget_costs_the_listing_its_counts_not_its_names(store):
     repo = store._repo()
     with pytest.raises(ForgetRaceExhausted):
         store._retrying_a_forget_race(repo, lambda: store._count_unversioned(repo))
-    survey, found = store.dashboard_listing()
+    survey, found, _ = store.dashboard_listing()
     assert survey.names == ["home"]
     assert found == {}
 

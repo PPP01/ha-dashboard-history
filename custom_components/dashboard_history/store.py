@@ -104,7 +104,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 try:  # Two load paths, and this module has to work under both.
     # Home Assistant imports this as part of the package; plain pytest
@@ -226,6 +226,17 @@ class Survey:
     names: list[str]
     live: set[str]
     last_meta: dict[str, str]
+
+
+class LastChange(NamedTuple):
+    """When a dashboard was last recorded.
+
+    `first` says it is the only recording there is: the state found when
+    recording began, which nobody changed at that time.
+    """
+
+    time: int  # Unix seconds
+    first: bool
 
 
 @dataclass(frozen=True)
@@ -3601,32 +3612,55 @@ class HistoryStore:
         current = blob(newest)
         return current is not None and any(blob(rev) == current for rev in carrying)
 
-    def dashboard_listing(self) -> tuple[Survey, dict[str, int]]:
-        """`survey` and the counts of `_count_unversioned` out of one generation.
+    def _last_changes(self, repo: Repo) -> dict[str, LastChange]:
+        """When each dashboard was last recorded, one commit read apiece.
+
+        Like `_count_unversioned`, only for `_retrying_a_forget_race`.
+        """
+        index = self._revision_index(repo)
+        if index is None:
+            return {}
+        by_key = {key: revs for key, revs in index.by_key.items() if revs}
+        times = self._commit_times_at(repo, [revs[0] for revs in by_key.values()])
+        return {
+            key: LastChange(times[revs[0]], first=len(revs) == 1)
+            for key, revs in by_key.items()
+            if revs[0] in times
+        }
+
+    def dashboard_listing(
+        self,
+    ) -> tuple[Survey, dict[str, int], dict[str, LastChange]]:
+        """`survey`, `_count_unversioned` and `_last_changes` of one generation.
 
         Two calls would leave a gap between them for a `forget` to run
         through: names from before the rewrite next to counts from
         after, or the other way round, and no error anywhere. Decision
-        24. One attempt reads both, and `_retrying_a_forget_race` reads
-        both again if HEAD moved or a `forget` was still unfinished.
+        24. One attempt reads all of it, and `_retrying_a_forget_race`
+        reads it again if HEAD moved or a `forget` was still unfinished.
 
-        The counts are a decoration on the list, the names are the list.
+        Counts and times are a decoration on the list, the names are the list.
         Where no attempt can be trusted - a `forget` still running, or
         a checkpoint a crash left behind - the retry gives up with
         `ForgetRaceExhausted`, and then the list answers as it did before the
-        counts existed: the names, with none of them. A stripe that
+        counts existed: the names, with neither. A stripe that
         does not show is a smaller loss than a list that does not load.
         """
         repo = self._repo()
         if repo is None:
-            return Survey([], set(), {}), {}
+            return Survey([], set(), {}), {}, {}
         try:
             return self._retrying_a_forget_race(
-                repo, lambda: (self.survey(), self._count_unversioned(repo))
+                repo,
+                lambda: (
+                    self.survey(),
+                    self._count_unversioned(repo),
+                    self._last_changes(repo),
+                ),
             )
         except ForgetRaceExhausted:
-            _LOGGER.debug("No counts for the list: a forget is unfinished")
-            return self.survey(), {}
+            _LOGGER.debug("No counts or times for the list: a forget is unfinished")
+            return self.survey(), {}, {}
 
     @_naming_a_forget_race
     def measure(self) -> Measurement:

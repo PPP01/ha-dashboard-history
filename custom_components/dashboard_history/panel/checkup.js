@@ -6,7 +6,8 @@
  */
 
 const PARTS = new URL(import.meta.url).search;
-const { escape, renderDiff } = await import(`./render.js${PARTS}`);
+const { escape, renderDiff, when } = await import(`./render.js${PARTS}`);
+const { pathFor } = await import(`./sidebar.js${PARTS}`);
 
 const hintWord = (count) => (count === 1 ? "hint" : "hints");
 
@@ -119,24 +120,44 @@ const renderReason = (reason) => {
      ${said.solution ? solutionLine(said.solution) : ""}`;
 };
 
-const entryCard = (entry, what, body) =>
-  `<div class="card entry-check${entry.hidden ? " ignored" : ""}">
+// `known` is the dashboard's entry in the list on the left, if it has one.
+const lastChange = (known) => {
+  if (known?.last_change == null) return "";
+  const said = known.never_changed
+    ? "No change since recording began on" : "Last changed";
+  return `<span class="muted">${said} ${escape(when(known.last_change))}</span>`;
+};
+
+const openLink = (entry) =>
+  entry.reason === "unsafe_key"
+    ? ""
+    : `<a href="/${escape(pathFor(entry.key))}"
+          aria-label="Open dashboard: ${escape(entry.title)}">Open dashboard</a>`;
+
+const entryCard = (entry, what, known, body) => {
+  const about = lastChange(known) + openLink(entry);
+  return `<div class="card entry-check${entry.hidden ? " ignored" : ""}">
      <div class="checkhead">
-       <h3>${escape(entry.title)}</h3>
+       <div class="who">
+         <h3>${escape(entry.title)}</h3>
+         <span class="key">${escape(entry.key)}</span>
+       </div>
        ${toggle(entry, what)}
      </div>
+     ${about && `<div class="acts">${about}</div>`}
      ${body}
    </div>`;
+};
 
 // One card for an entry of either list. An ignored one offers no fix, and
 // may be left without a single hint.
-const hintedCard = (dashboard) =>
-  entryCard(dashboard, "hints", dashboard.hints.length
+const hintedCard = (dashboard, known) =>
+  entryCard(dashboard, "hints", known, dashboard.hints.length
     ? renderHints(dashboard, { fix: !dashboard.hidden })
     : `<p class="muted">No hints right now.</p>`);
 
-const reasonCard = (entry) =>
-  entryCard(entry, "unrecorded", renderReason(entry.reason));
+const reasonCard = (entry, known) =>
+  entryCard(entry, "unrecorded", known, renderReason(entry.reason));
 
 /** How many dashboards are ignored, and the button that shows or hides them. */
 const ignoredNotice = (entries, shown) => {
@@ -161,8 +182,12 @@ const line = (text) => (text ? `<p class="empty muted">${text}</p>` : "");
  * "failed". Only an answered one may say that all is well.
  *
  * `showIgnored` is kept by the panel: a render draws the page anew.
+ * `group` splits entries into `{ sidebar, apart }`, or answers null where
+ * the browser knows no sidebar. `recorded` is the panel's dashboard list.
  */
-export const renderCheckup = (data, { showIgnored = false, latest = "answered" } = {}) => {
+export const renderCheckup = (data, {
+  showIgnored = false, latest = "answered", group = () => null, recorded = [],
+} = {}) => {
   const head = (action = "") =>
     `<div class="checkhead"><h2>Dashboard check</h2>${action}</div>
      <p class="muted">These settings decide whether single changes can be undone later. Your dashboards work either way.</p>`;
@@ -191,24 +216,31 @@ export const renderCheckup = (data, { showIgnored = false, latest = "answered" }
     failedNow ? UNCHECKED
       : latest === "pending" && !total ? CHECKING
         : allClear ? "Nothing to fix. Every recorded view has a URL path of its own." : "");
-  const hinted = data.dashboards
-    .filter((d) => !d.hidden && d.hints.length)
-    .map(hintedCard)
-    .join("");
-  const unrecorded = data.unrecorded
-    .filter((u) => !u.hidden)
-    .map(reasonCard)
-    .join("");
+  const known = new Map(recorded.map((d) => [d.key, d]));
+  const cards = (hinted, unrecorded) =>
+    [
+      ...hinted.map((d) => hintedCard(d, known.get(d.key))),
+      ...unrecorded.map((u) => reasonCard(u, known.get(u.key))),
+    ].join("");
+  const split = (entries) => group(entries) ?? { sidebar: entries, apart: [] };
+  const hinted = split(data.dashboards.filter((d) => !d.hidden && d.hints.length));
+  const unrecorded = split(data.unrecorded.filter((u) => !u.hidden));
+  const apart = cards(hinted.apart, unrecorded.apart);
+  const groups = cards(hinted.sidebar, unrecorded.sidebar) + (apart
+    ? `<h2 class="grouphead">Not in the sidebar</h2>
+       <p class="muted">These dashboards still exist, but your sidebar does not show them.</p>
+       ${apart}`
+    : "");
   const ignoredHinted = data.dashboards.filter((d) => d.hidden);
   const ignoredUnrecorded = data.unrecorded.filter((u) => u.hidden);
   const notice = ignoredNotice([...ignoredHinted, ...ignoredUnrecorded], showIgnored);
   const ignored = notice && showIgnored
-    ? `<h2 class="ignoredhead">Ignored</h2>
+    ? `<h2 class="grouphead">Ignored</h2>
        <p class="muted">Ignored for all admins, and quiet about new hints until you unignore them.</p>
-       ${ignoredHinted.map(hintedCard).join("")}${ignoredUnrecorded.map(reasonCard).join("")}`
+       ${cards(ignoredHinted, ignoredUnrecorded)}`
     : "";
   const actions = notice || fixAll ? `<div class="acts">${notice}${fixAll}</div>` : "";
-  return head(actions) + status + failed + hinted + unrecorded + ignored;
+  return head(actions) + status + failed + groups + ignored;
 };
 
 /**
@@ -247,7 +279,7 @@ const renderFixView = (dashboard, index, view, many) => {
 
 /**
  * The body of the fix dialog, from the first preview. `many` puts a tick
- * before every view.
+ * before every view. A dashboard marked `apart` is not in the sidebar.
  *
  * Later previews replace only `data-fix-error` and `data-fix-result`:
  * drawing the fields anew would move the caret of whoever is typing.
@@ -255,7 +287,8 @@ const renderFixView = (dashboard, index, view, many) => {
 export const renderFixPreview = (answer, many) =>
   answer.dashboards
     .map((dashboard, index) => `<section class="fixdash">
-      <h3>${escape(dashboard.title)}</h3>
+      <h3>${escape(dashboard.title)}${dashboard.apart
+      ? ' <span class="outside">not in the sidebar</span>' : ""}</h3>
       ${dashboard.views.map((view) => renderFixView(dashboard, index, view, many)).join("")}
       <p class="fixerror" id="fix-error-${index}" role="alert" data-fix-error="${index}">${escape(dashboard.error)}</p>
       <div data-fix-result="${index}">${renderFixResult(dashboard)}</div>
