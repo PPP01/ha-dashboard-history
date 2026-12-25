@@ -75,7 +75,7 @@ let UNRECORDED, unrecordedChip, recordButton;
 let DIALOGS;
 let renderSimple, steps, spanOf;
 let splitBySidebar, defaultPanelPath, arrangementFrom;
-let hintCount, renderCheckupButton, renderHintLine, renderCheckup;
+let hintCount, hintFold, renderCheckupButton, renderHintLine, renderCheckup;
 let renderFixPreview, renderFixResult;
 
 const partsReady = Promise.all([
@@ -94,7 +94,7 @@ const partsReady = Promise.all([
   ({ DIALOGS } = dialogs);
   ({ renderSimple, steps, spanOf } = simple);
   ({ splitBySidebar, defaultPanelPath, arrangementFrom } = sidebar);
-  ({ hintCount, renderCheckupButton, renderHintLine, renderCheckup } = checkup);
+  ({ hintCount, hintFold, renderCheckupButton, renderHintLine, renderCheckup } = checkup);
   ({ renderFixPreview, renderFixResult } = checkup);
 });
 
@@ -339,7 +339,8 @@ class DashboardHistoryPanel extends HTMLElement {
     // section by its first version, and the simple mode's current-state
     // box by the version it carries - or by the bare word `now` where
     // it carries none. Those cannot collide: a version's key is a
-    // dashboard and a number with a slash between them.
+    // dashboard and a number with a slash between them. The hints above
+    // a history go by `hintFold`, a name per dashboard.
     //
     // Native <details> state alone does not survive a re-render -
     // _render() replaces the whole shadow DOM, so without this a "Back
@@ -1482,6 +1483,9 @@ class DashboardHistoryPanel extends HTMLElement {
     try {
       const answer = await this._call(type, extra);
       if (asked < this._checkupHeld) return;
+      // The line goes with the last hint, and a later one starts closed.
+      for (const { key } of this._checkup?.dashboards ?? [])
+        if (!hintCount(answer, key)) this._verOpen.delete(hintFold(key));
       this._checkup = answer;
       this._checkupHeld = asked;
     } catch (err) {
@@ -1607,7 +1611,22 @@ class DashboardHistoryPanel extends HTMLElement {
 
   /** Ignore or unignore one entry; the server answers with the check anew. */
   async _hideHints(key, what, hidden) {
+    const here = this._stillHere();
     await this._guardCheckup("hide_hints", { dashboard: key, what, hidden });
+    if (this._error && here()) this._showBanner();
+  }
+
+  /**
+   * Answers whether the page still shows what it shows now: the overview,
+   * or this dashboard's history.
+   *
+   * For what claims no slot. A preview has the `write` slot for this: it
+   * goes to whoever picks a dashboard, opens the overview or leaves it.
+   */
+  _stillHere() {
+    const shown = () => (this._view === "checkup" ? null : this._selected);
+    const before = shown();
+    return () => shown() === before;
   }
 
   /**
@@ -1622,17 +1641,16 @@ class DashboardHistoryPanel extends HTMLElement {
     // `_guard` reports the failure; this only keeps a rejection from
     // counting as unhandled before it gets there.
     request.catch(() => {});
-    return this._guard(() => request, () => this._view === "checkup");
+    return this._guard(() => request, this._stillHere());
   }
 
-  /** Fix the one view whose button was pressed, with its suggestion. */
-  _fixView(key, view) {
-    const hint = this._checkup?.dashboards
-      .find((d) => d.key === key)?.hints.find((h) => h.view === view);
-    if (!hint) return;
-    return this._openFix([
-      { dashboard: key, views: [{ view, path: hint.suggestion }] },
-    ]);
+  /** Fix one view of a dashboard, or all it has hints for, as suggested. */
+  _fixHints(key, view = null) {
+    const views = (this._checkup?.dashboards.find((d) => d.key === key)?.hints ?? [])
+      .filter((h) => view === null || h.view === view)
+      .map((h) => ({ view: h.view, path: h.suggestion }));
+    if (!views.length) return;
+    return this._openFix([{ dashboard: key, views }]);
   }
 
   /**
@@ -1853,7 +1871,7 @@ class DashboardHistoryPanel extends HTMLElement {
   /**
    * Scroll to the banner, unless it is in sight already.
    *
-   * The buttons of the overview sit far down the page, the banner at its
+   * The buttons of a hint can sit far down the page, the banner at its
    * top. The bar sticks to the window, so what is above its lower edge
    * cannot be seen. Where nothing can be measured, it scrolls.
    */
@@ -4343,8 +4361,10 @@ class DashboardHistoryPanel extends HTMLElement {
              <button class="act ghost" data-forget="1">Forget for good</button>
            </div>`
         : "";
-    const above =
-      banner + renderHintLine(hintCount(this._checkup, this._selected));
+    const above = banner + renderHintLine(
+      this._checkup?.dashboards.find((d) => d.key === this._selected),
+      this._verOpen.has(hintFold(this._selected)),
+    );
     if (this._mode === "simple")
       return (
         above +
@@ -4932,7 +4952,9 @@ class DashboardHistoryPanel extends HTMLElement {
       this._render();
     });
     onClick("[data-fix]", (element) =>
-      this._fixView(element.dataset.fix, Number(element.dataset.view)));
+      this._fixHints(element.dataset.fix, Number(element.dataset.view)));
+    onClick("[data-fix-dashboard]", (element) =>
+      this._fixHints(element.dataset.fixDashboard));
     onClick("[data-fix-all]", () => this._openFix(null));
     onClick("[data-forget]", () => this._forget());
     onClick("[data-older]", () => this._loadOlder());

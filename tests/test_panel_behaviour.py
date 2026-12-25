@@ -9983,9 +9983,11 @@ console.log(JSON.stringify({
     dashboards: [{ key: "y", title: "Yaml", hidden: true, hints: [] }],
     unrecorded: [{ key: "y", title: "Yaml", reason: "never_saved", hidden: true }],
   }),
-  noLine: check.renderHintLine(0),
-  oneHint: check.renderHintLine(1),
-  twoHints: check.renderHintLine(2),
+  noLine: [
+    undefined, { ...data.dashboards[0], hints: [] }, data.dashboards[1],
+  ].map((d) => check.renderHintLine(d, true)),
+  oneHint: check.renderHintLine({ ...data.dashboards[1], hidden: false }, false),
+  twoHints: check.renderHintLine(data.dashboards[0], true),
   shared: check.renderCheckup(shared),
   missingOnly: check.renderHints(data.dashboards[1]),
   twoRows: check.renderHints(data.dashboards[0]),
@@ -10152,9 +10154,33 @@ def test_all_ignored_is_not_an_empty_page_and_not_all_clear(checkup_markup):
 
 
 def test_the_line_above_the_history_only_stands_where_there_is_something(checkup_markup):
-    assert checkup_markup["noLine"] == ""
-    assert "1 hint for" in checkup_markup["oneHint"]
-    assert "2 hints for" in checkup_markup["twoHints"]
+    # Not in the check, without a hint, and ignored.
+    assert checkup_markup["noLine"] == ["", "", ""]
+    assert "<summary>1 hint for this dashboard</summary>" in checkup_markup["oneHint"]
+    assert "<summary>2 hints for this dashboard</summary>" in checkup_markup["twoHints"]
+
+
+def _is_open(line):
+    return re.search(r"<details[^>]*\sopen\s*>", line) is not None
+
+
+def test_the_line_unfolds_into_the_hints_of_the_overview(checkup_markup):
+    one, two = checkup_markup["oneHint"], checkup_markup["twoHints"]
+    assert (_is_open(one), _is_open(two)) == (False, True)
+    assert checkup_markup["missingOnly"] in one
+    assert checkup_markup["twoRows"] in two
+    for line in (one, two):
+        assert ">Show all dashboards</button>" in line
+        assert "data-checkup" in line
+    assert 'data-hide="b" data-what="hints"' in one
+
+
+def test_one_button_for_all_paths_only_where_there_are_several(checkup_markup):
+    assert "data-fix-dashboard" not in checkup_markup["oneHint"]
+    assert re.search(
+        r'data-fix-dashboard="a">Set all paths of this dashboard…</button>',
+        checkup_markup["twoHints"],
+    )
 
 
 def test_a_dashboard_without_a_configuration_says_when_recording_starts(checkup_markup):
@@ -11164,6 +11190,261 @@ def test_a_card_links_to_its_dashboard_without_the_editor(checkup_groups):
     assert "bad/&lt;b&gt;" in _card(html, "Bad")
     # Home Assistant knows the default dashboard under another address.
     assert '<a href="/lovelace"' in _card(checkup_groups["home"], "Overview")
+
+
+# -- the hints above a dashboard's history -----------------------------------
+
+# The real `_render` against the stand-in shadow root. Alpha has two hints,
+# Beta one, and Gamma's are ignored.
+_HINTS_HERE = """
+const hint = (view, suggestion) => ({
+  rule: "missing_path", view, title: "Home", path: null, suggestion, edit_url: "/x",
+});
+const checkup = (forAlpha = 2) => ({ checked: true, failed: [], unrecorded: [], dashboards: [
+  { key: "a", title: "Alpha", hidden: false,
+    hints: [hint(0, "home"), hint(3, "home-2")].slice(0, forAlpha) },
+  { key: "b", title: "Beta", hidden: false, hints: [hint(1, "home")] },
+  { key: "c", title: "Gamma", hidden: true, hints: [hint(0, "home")] },
+] });
+const previewed = (key) => ({ applied: false, dashboards: [{
+  key, title: key, stamp: "s", costs_undo: false, diff: "+x", error: null,
+  views: [{ ...hint(0, "home"), chosen: "home" }],
+}] });
+const HELD = ["fix_paths", "hide_hints"];
+const page = () => {
+  const el = new Panel();
+  el.shadowRoot = node();
+  el._loadSidebar = async () => {};
+  const list = ["a", "b", "c"].map((key) => ({ key, title: key, exists: true }));
+  const p = { el, held: [], calls: [], now: checkup(), scrolls: 0 };
+  Object.assign(el, { _dashboards: list, _checkup: checkup(), _selected: "a" });
+  el.scrollIntoView = () => { p.scrolls += 1; };
+  el._call = (type, extra) => {
+    p.calls.push(type);
+    if (HELD.includes(type))
+      return new Promise((resolve, reject) => p.held.push({ type, extra, resolve, reject }));
+    return Promise.resolve({
+      checkup: p.now, dashboards: { dashboards: list },
+      history: { changes: [{ revision: "new", message: "m", timestamp: 1 }] },
+      versions: { versions: [] },
+    }[type] ?? {});
+  };
+  p.click = (selector, dataset = {}) => {
+    const button = el.shadowRoot.querySelector(selector);
+    button.dataset = dataset;
+    button._on.click({ stopPropagation() {} });
+  };
+  p.toggle = (key, open) => {
+    const fold = el.shadowRoot.querySelector("details[data-key]");
+    fold.dataset = { key };
+    el._render();
+    fold.open = open;
+    fold._on.toggle();
+    fold.open = false;
+  };
+  p.line = () => {
+    const html = el.shadowRoot.innerHTML;
+    const tag = /<details class="hintline"([^>]*)>/.exec(html);
+    return tag ? { key: /data-key="([^"]*)"/.exec(tag[1])[1], open: tag[1].includes("open") } : null;
+  };
+  p.dialog = () => Boolean(el.shadowRoot.querySelector("dialog[open]"));
+  p.count = () => /class="hintmark" aria-hidden="true">([0-9]+)/.exec(
+    el._renderSide())?.[1] ?? null;
+  el._render();
+  return p;
+};
+const out = {};
+
+// 1. The fold: across renders, modes and dashboards.
+{
+  const p = page();
+  const first = p.line();
+  p.toggle(first.key, true);
+  p.el._render();
+  const kept = p.line().open;
+  p.el._mode = p.el._mode === "simple" ? "advanced" : "simple";
+  p.el._render();
+  const otherMode = p.line().open;
+  await p.el._pick("b");
+  const other = p.line();
+  await p.el._pick("a");
+  out.fold = { first: first.open, kept, otherMode, other: other.open,
+    ownKey: other.key !== first.key, back: p.line().open };
+  // Nothing left, and later a new hint: that one starts closed.
+  p.now = checkup(0);
+  await p.el._loadCheckup();
+  const gone = p.line();
+  p.now = checkup();
+  await p.el._loadCheckup();
+  out.returned = { gone, open: p.line().open };
+}
+
+// 2. All paths of this dashboard, saved from here.
+{
+  const p = page();
+  const { key } = p.line();
+  p.toggle(key, true);
+  p.click("[data-fix-dashboard]", { fixDashboard: "a" });
+  const asked = p.held[0].extra;
+  p.held[0].resolve(previewed("a"));
+  await settle();
+  const opened = p.dialog();
+  p.el.shadowRoot.querySelector("dialog[open]").close("apply");
+  await settle();
+  p.now = checkup(1);
+  p.held[1].resolve({ applied: true, dashboards: [{ key: "a", title: "Alpha", error: null }] });
+  await settle();
+  p.el._onRecorded({ data: { dashboards: ["a"] } });
+  await settle(); await settle();
+  out.saved = {
+    asked, opened, confirm: p.held[1].extra.confirm, view: p.el._view, selected: p.el._selected,
+    newest: p.el._changes[0]?.revision, hints: p.el._checkup.dashboards[0].hints.length,
+    open: p.line().open, scrolls: p.scrolls, busy: p.el._busy, error: p.el._error,
+  };
+}
+
+// 3. The preview arrives, or fails, after something else was picked.
+out.late = {};
+for (const [name, leave] of Object.entries({
+  other: (p) => p.el._pick("b"),
+  thereAndBack: (p) => { p.el._pick("b"); p.el._pick("a"); },
+  overview: (p) => { p.el._openCheckup(); },
+})) {
+  for (const way of ["answers", "fails", "refuses"]) {
+    const p = page();
+    p.click("[data-fix]", { fix: "a", view: "3" });
+    leave(p);
+    await settle();
+    if (way === "answers") p.held[0].resolve(previewed("a"));
+    else if (way === "fails") p.held[0].reject(new Error("down"));
+    else p.held[0].resolve({ applied: false, error: "refused" });
+    await settle();
+    out.late[`${name} ${way}`] = {
+      dialog: p.dialog(), error: p.el._error, asked: p.held[0].extra.fixes,
+    };
+  }
+}
+
+// 4. A failure while still there is said, and brought into view.
+{
+  const p = page();
+  p.click("[data-fix]", { fix: "a", view: "0" });
+  p.held[0].reject(new Error("down"));
+  await settle();
+  const fix = { error: p.el._error, scrolls: p.scrolls };
+  p.click("[data-hide]", { hide: "a", what: "hints" });
+  p.held[1].reject(new Error("no"));
+  await settle();
+  out.failed = { fix, ignore: { error: p.el._error, scrolls: p.scrolls } };
+}
+
+// 5. Ignored from here: the line goes, and the count follows.
+{
+  const p = page();
+  const before = p.count();
+  p.click("[data-hide]", { hide: "a", what: "hints" });
+  const sent = p.held[0].extra;
+  const answer = checkup();
+  answer.dashboards[0].hidden = true;
+  p.held[0].resolve(answer);
+  await settle();
+  out.ignored = { sent, before, after: p.count(), line: p.line(),
+    view: p.el._view, selected: p.el._selected, scrolls: p.scrolls };
+}
+
+// 6. Ignoring fails after something else was picked.
+out.lateIgnore = {};
+for (const [name, leave] of Object.entries({
+  other: (p) => p.el._pick("b"),
+  overview: (p) => { p.el._openCheckup(); },
+})) {
+  const p = page();
+  p.click("[data-hide]", { hide: "a", what: "hints" });
+  leave(p);
+  await settle();
+  const scrolls = p.scrolls;
+  p.held[0].reject(new Error("no"));
+  await settle();
+  out.lateIgnore[name] = { error: p.el._error, scrolled: p.scrolls - scrolls };
+}
+
+// 7. The way to the overview.
+{
+  const p = page();
+  p.click("[data-checkup]");
+  await settle();
+  out.overview = p.el._view;
+}
+
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.fixture(scope="session")
+def hints_here(tmp_path_factory):
+    return _run_in_node(tmp_path_factory, "hints_here", _HINTS_HERE)
+
+
+def test_the_fold_belongs_to_one_dashboard_and_outlasts_a_render(hints_here):
+    assert hints_here["fold"] == {
+        "first": False, "kept": True, "otherMode": True,
+        "other": False, "ownKey": True, "back": True,
+    }
+
+
+def test_a_new_hint_after_the_last_one_was_fixed_starts_closed(hints_here):
+    assert hints_here["returned"] == {"gone": None, "open": False}
+
+
+def test_all_paths_means_those_of_this_dashboard(hints_here):
+    assert hints_here["saved"]["asked"] == {
+        "fixes": [{"dashboard": "a", "views": [
+            {"view": 0, "path": "home"}, {"view": 3, "path": "home-2"},
+        ]}],
+        "confirm": False,
+    }
+
+
+def test_saving_from_the_dashboard_stays_there_and_shows_what_is_new(hints_here):
+    saved = {k: v for k, v in hints_here["saved"].items() if k != "asked"}
+    assert saved == {
+        "opened": True, "confirm": True, "view": "history", "selected": "a",
+        "newest": "new", "hints": 1, "open": True, "scrolls": 0, "busy": 0,
+        "error": None,
+    }
+
+
+@pytest.mark.parametrize("way", ["answers", "fails", "refuses"])
+@pytest.mark.parametrize("left_for", ["other", "thereAndBack", "overview"])
+def test_a_late_preview_opens_and_says_nothing_elsewhere(hints_here, left_for, way):
+    assert hints_here["late"][f"{left_for} {way}"] == {
+        "dialog": False, "error": None,
+        "asked": [{"dashboard": "a", "views": [{"view": 3, "path": "home-2"}]}],
+    }
+
+
+def test_a_failure_above_the_history_is_brought_into_view(hints_here):
+    assert hints_here["failed"] == {
+        "fix": {"error": "down", "scrolls": 1},
+        "ignore": {"error": "no", "scrolls": 2},
+    }
+
+
+def test_ignoring_above_the_history_takes_the_line_and_the_count(hints_here):
+    assert hints_here["ignored"] == {
+        "sent": {"dashboard": "a", "what": "hints", "hidden": True},
+        "before": "3", "after": "1", "line": None,
+        "view": "history", "selected": "a", "scrolls": 0,
+    }
+
+
+@pytest.mark.parametrize("left_for", ["other", "overview"])
+def test_a_late_failure_to_ignore_is_not_said_elsewhere(hints_here, left_for):
+    assert hints_here["lateIgnore"][left_for] == {"error": None, "scrolled": 0}
+
+
+def test_all_dashboards_are_one_click_away(hints_here):
+    assert hints_here["overview"] == "checkup"
 
 
 # -- the dialog that fixes view paths ---------------------------------------

@@ -473,16 +473,13 @@ export const STYLE = `
     vertical-align: 1px;
   }
   .hintline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
     margin-bottom: 12px;
-    padding: 12px 16px;
     border: 1px solid var(--accent-color, #ff9800);
     border-radius: 8px;
   }
-  .hintline .grow { flex: 1 1 auto; }
+  .hintline > summary { padding: 12px 16px; cursor: pointer; }
+  .hintbody { padding: 0 16px 12px; }
+  .hintbody p { margin: 4px 0; }
   /* Titles, paths and links are the user's and can be one long word. */
   .checkhead, .entry-check, .hintline { overflow-wrap: anywhere; }
   .checkhead {

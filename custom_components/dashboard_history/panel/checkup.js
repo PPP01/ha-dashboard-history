@@ -25,15 +25,6 @@ export const renderCheckupButton = (count, active) =>
     : ""}
    </button>`;
 
-/** The line above a dashboard's history, or nothing. */
-export const renderHintLine = (count) =>
-  count
-    ? `<div class="hintline">
-         <span class="grow">${count} ${hintWord(count)} for this dashboard</span>
-         <button class="act ghost" data-checkup="1">Open the dashboard check</button>
-       </div>`
-    : "";
-
 // Always in this order: what is wrong, what it means, what to do. The first
 // two hold markup, so whatever goes into them is escaped on the way in.
 const SENTENCES = {
@@ -111,6 +102,32 @@ const renderHint = (dashboard, hint, fix) => {
 export const renderHints = (dashboard, { fix = true } = {}) =>
   `<ul class="hintlist">${dashboard.hints.map((h) => renderHint(dashboard, h, fix)).join("")}</ul>
    <p class="muted">In the editor, click the pencil next to the view's name and fill in <strong>URL</strong>.</p>`;
+
+/** The name a dashboard's fold above its history is remembered by. */
+export const hintFold = (key) => `hints:${key}`;
+
+/**
+ * The line above a dashboard's history, which unfolds into its hints, or
+ * nothing. `dashboard` is its entry in the check, if it has one.
+ */
+export const renderHintLine = (dashboard, open) => {
+  const count = dashboard?.hidden ? 0 : dashboard?.hints.length;
+  if (!count) return "";
+  const fixAll = count > 1
+    ? `<button class="act" data-fix-dashboard="${escape(dashboard.key)}">Set all paths of this dashboard…</button>`
+    : "";
+  return `<details class="hintline" data-key="${escape(hintFold(dashboard.key))}"${open ? " open" : ""}>
+     <summary>${count} ${hintWord(count)} for this dashboard</summary>
+     <div class="hintbody">
+       ${renderHints(dashboard)}
+       <div class="acts">
+         ${fixAll}
+         ${toggle(dashboard, "hints")}
+         <button class="act ghost" data-checkup="1">Show all dashboards</button>
+       </div>
+     </div>
+   </details>`;
+};
 
 const renderReason = (reason) => {
   const said = REASONS[reason];
